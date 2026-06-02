@@ -1,7 +1,7 @@
 // Service to interact with Google Apps Script Backend
 
 // To use the real backend, replace this URL with your deployed Google Apps Script Web App URL
-const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbwz8H_GQCcmfUI-MT8VUPlTfv9o5kIfVepPCeBU0fRzZ7kusDuJFVaTC3n_riuX8l9w/exec";
+const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzz9fmnlM9_alpbE6Od4Rk0y33w1Holsj97syw4fmOZvNcaK90jNizJJvbyRptgXvJ9nQ/exec";
 
 // Helper function to handle fetch with better error reporting
 const safeFetch = async (url: string, options?: RequestInit) => {
