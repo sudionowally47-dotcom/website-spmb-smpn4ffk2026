@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { checkStatus } from '../services/api';
 import { cn } from '../lib/utils';
 import jsPDF from 'jspdf';
-import 'jspdf-autotable';
+import autoTable from 'jspdf-autotable';
 import { useSettings } from '../context/SettingsContext';
 
 export default function CheckStatus() {
@@ -28,8 +28,11 @@ export default function CheckStatus() {
     setError('');
     setResult(null);
 
+    // Clean up input: trim and uppercase to match database format
+    const cleanNoPendaftaran = noPendaftaran.trim().toUpperCase();
+
     try {
-      const response = await checkStatus(noPendaftaran);
+      const response = await checkStatus(cleanNoPendaftaran);
       if (response.status === 'success') {
         setResult(response.data);
       } else {
@@ -45,149 +48,177 @@ export default function CheckStatus() {
   const printBuktiLulus = (data: any) => {
     if (!data) return;
 
-    const doc = new jsPDF();
-    let currentY = 20;
+    const doc = new jsPDF() as any;
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 20;
+    let currentY = 15; // Reduced top margin
 
-    // Header (Kop Surat)
+    // 1. Draw Page Border
+    doc.setDrawColor(37, 99, 235);
+    doc.setLineWidth(0.5);
+    doc.rect(margin - 10, margin - 10, pageWidth - (margin * 2) + 20, pageHeight - (margin * 2) + 20);
+
+    // 2. Header (Kop Surat) - Compact version
     if (settings?.kopSurat) {
       try {
-        doc.addImage(settings.kopSurat, 'JPEG', 20, 10, 170, 30);
+        doc.addImage(settings.kopSurat, 'JPEG', margin, 12, pageWidth - (margin * 2), 30);
         currentY = 45;
-        doc.line(20, currentY, 190, currentY);
-        currentY += 10;
-
-        doc.setFontSize(16);
-        doc.setFont('helvetica', 'bold');
-        doc.text('BUKTI KELULUSAN SPMB', 105, currentY, { align: 'center' });
+        doc.setDrawColor(0, 0, 0);
+        doc.setLineWidth(0.8);
+        doc.line(margin, currentY, pageWidth - margin, currentY);
+        doc.setLineWidth(0.2);
+        doc.line(margin, currentY + 0.8, pageWidth - margin, currentY + 0.8);
         currentY += 8;
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'normal');
-        doc.text(`Tahun Ajaran ${new Date().getFullYear()}/${new Date().getFullYear() + 1}`, 105, currentY, { align: 'center' });
-        currentY += 6;
-        if (settings?.nomorSurat) {
-          doc.setFontSize(11);
-          doc.text(`Nomor: ${settings.nomorSurat}`, 105, currentY, { align: 'center' });
-          currentY += 6;
-        }
-        currentY += 4;
       } catch (e) {
         console.error("Error adding kop surat", e);
-        doc.setFontSize(16);
-        doc.setFont('helvetica', 'bold');
-        doc.text('BUKTI KELULUSAN SPMB', 105, currentY, { align: 'center' });
-        currentY += 8;
-        doc.setFontSize(12);
-        doc.setFont('helvetica', 'normal');
-        doc.text(`Tahun Ajaran ${new Date().getFullYear()}/${new Date().getFullYear() + 1}`, 105, currentY, { align: 'center' });
-        currentY += 6;
-        if (settings?.nomorSurat) {
-          doc.setFontSize(11);
-          doc.text(`Nomor: ${settings.nomorSurat}`, 105, currentY, { align: 'center' });
-          currentY += 6;
-        }
-        doc.line(20, currentY, 190, currentY);
-        currentY += 10;
       }
     } else {
       doc.setFontSize(16);
       doc.setFont('helvetica', 'bold');
-      doc.text('BUKTI KELULUSAN SPMB', 105, currentY, { align: 'center' });
-      currentY += 8;
-      doc.setFontSize(12);
+      doc.text(settings?.namaSekolah || 'SMP NEGERI 4 FAKFAK', 105, currentY + 5, { align: 'center' });
+      currentY += 12;
+      doc.setFontSize(9);
       doc.setFont('helvetica', 'normal');
-      doc.text(`Tahun Ajaran ${new Date().getFullYear()}/${new Date().getFullYear() + 1}`, 105, currentY, { align: 'center' });
-      currentY += 6;
-      if (settings?.nomorSurat) {
-        doc.setFontSize(11);
-        doc.text(`Nomor: ${settings.nomorSurat}`, 105, currentY, { align: 'center' });
-        currentY += 6;
-      }
-      doc.line(20, currentY, 190, currentY);
-      currentY += 10;
+      doc.text(settings?.alamat || '', 105, currentY, { align: 'center' });
+      currentY += 5;
+      doc.setLineWidth(0.8);
+      doc.line(margin, currentY, pageWidth - margin, currentY);
+      currentY += 8;
     }
 
-    // Content
+    // 3. Title
+    doc.setFontSize(14);
+    doc.setFont('helvetica', 'bold');
+    doc.text('BUKTI KELULUSAN SPMB', 105, currentY, { align: 'center' });
+    currentY += 6;
     doc.setFontSize(11);
-    doc.text('Berdasarkan hasil seleksi Penerimaan Peserta Didik Baru (SPMB),', 20, currentY);
-    currentY += 7;
-    doc.text('menyatakan bahwa:', 20, currentY);
-    currentY += 13;
-
-    const lineSpacing = 8;
-
-    doc.setFont('helvetica', 'bold');
-    doc.text('No. Pendaftaran', 30, currentY);
-    doc.text(':', 70, currentY);
-    doc.text(data.noPendaftaran || '-', 75, currentY);
-
     doc.setFont('helvetica', 'normal');
-    doc.text('Nama Lengkap', 30, currentY + lineSpacing);
-    doc.text(':', 70, currentY + lineSpacing);
-    doc.text(data.namaLengkap || '-', 75, currentY + lineSpacing);
+    doc.text(`Tahun Ajaran ${settings?.tahunPendaftaran || '2026/2027'}`, 105, currentY, { align: 'center' });
+    currentY += 5;
+    if (settings?.nomorSurat) {
+      doc.setFontSize(10);
+      doc.text(`Nomor: ${settings.nomorSurat}`, 105, currentY, { align: 'center' });
+      currentY += 5;
+    }
+    currentY += 5;
 
-    doc.text('Status', 30, currentY + lineSpacing * 2);
-    doc.text(':', 70, currentY + lineSpacing * 2);
+    // 4. Content Text
+    doc.setFontSize(11);
+    doc.text('Berdasarkan hasil seleksi Penerimaan Peserta Didik Baru (SPMB),', margin, currentY);
+    currentY += 6;
+    doc.text('Panitia Seleksi menyatakan bahwa:', margin, currentY);
+    currentY += 10;
+
+    // Get name with multiple fallbacks
+    const studentName = data.namaLengkap || (data as any)['Nama Lengkap'] || (data as any)['Nama Lengkap (Sesuai Ijazah/Akta)'] || (data as any).nama_lengkap || '-';
+
+    // 5. Data Table (Compact)
+    autoTable(doc, {
+      startY: currentY,
+      margin: { left: margin + 10, right: margin + 10 },
+      body: [
+        ['No. Pendaftaran', ': ' + (data.noPendaftaran || data['No Pendaftaran'] || '-')],
+        ['Nama Lengkap', ': ' + (studentName !== '-' ? studentName : 'Siswa')],
+        ['Status', { content: ': LULUS', styles: { fontStyle: 'bold', textColor: [0, 128, 0] } }]
+      ],
+      theme: 'plain',
+      styles: { fontSize: 11, cellPadding: 2 },
+      columnStyles: {
+        0: { cellWidth: 45, fontStyle: 'bold' }
+      }
+    });
+
+    currentY = (doc as any).lastAutoTable.finalY + 8;
+
+    // 6. Requirements (Compact)
+    doc.setFontSize(10.5);
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(0, 128, 0); // Green
-    doc.text('LULUS', 75, currentY + lineSpacing * 2);
-    doc.setTextColor(0, 0, 0); // Reset to black
-
-    // Requirements
-    currentY += lineSpacing * 4;
+    doc.text('Keterangan:', margin, currentY);
+    currentY += 5;
     doc.setFont('helvetica', 'normal');
-    doc.text('Diharapkan segera melakukan daftar ulang dengan membawa persyaratan berikut:', 20, currentY);
+    doc.text('Peserta yang dinyatakan LULUS diharapkan segera melakukan daftar ulang pada:', margin, currentY);
+    currentY += 5;
 
-    currentY += lineSpacing;
-    const reqText = settings?.persyaratanDaftarUlang || '1. Bukti Kelulusan ini (dicetak)\n2. Fotokopi Akta Kelahiran (2 lembar)\n3. Fotokopi Kartu Keluarga (2 lembar)\n4. Pas Foto 3x4 (4 lembar)\n5. Melakukan pembayaran administrasi awal';
-    const splitReq = doc.splitTextToSize(reqText, 160);
-    doc.text(splitReq, 25, currentY);
+    if (settings?.tanggalDaftarUlang) {
+      const tgl = new Date(settings.tanggalDaftarUlang).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+      doc.text(`Tanggal: ${tgl}`, margin + 5, currentY);
+      currentY += 5;
+    }
 
-    currentY += splitReq.length * 6 + 20;
+    doc.text('Dengan membawa persyaratan sebagai berikut:', margin, currentY);
+    currentY += 5;
 
-    // Signature Area
+    const reqText = settings?.persyaratanDaftarUlang || '1. Bukti Kelulusan ini (dicetak)\n2. Fotokopi Akta Kelahiran (2 lembar)\n3. Fotokopi Kartu Keluarga (2 lembar)\n4. Pas Foto 3x4 (4 lembar)';
+    const splitReq = doc.splitTextToSize(reqText, pageWidth - (margin * 2) - 10);
+    doc.text(splitReq, margin + 5, currentY);
+
+    currentY += splitReq.length * 5 + 10;
+
+    // 7. Signature Area (Positioned relative to bottom to ensure 1 page)
     const today = new Date();
-    const dateStr = `${today.getDate().toString().padStart(2, '0')}/${(today.getMonth() + 1).toString().padStart(2, '0')}/${today.getFullYear()}`;
-    const tempat = settings?.tempatSurat || '....................';
+    const dateStr = today.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+    const tempat = settings?.tempatSurat || 'Fakfak';
     const tanggal = settings?.tanggalSurat || dateStr;
 
-    doc.text(`${tempat}, ${tanggal}`, 140, currentY);
-    doc.text('Kepala Sekolah', 140, currentY + 6);
+    // Ensure signature doesn't go to page 2
+    const footerHeight = 50;
+    if (currentY > pageHeight - margin - footerHeight) {
+      currentY = pageHeight - margin - footerHeight;
+    }
+
+    const sigCenterX = pageWidth - margin - 40;
+    doc.setFontSize(10.5);
+    doc.text(`${tempat}, ${tanggal}`, sigCenterX, currentY, { align: 'center' });
+    doc.text('Kepala Sekolah,', sigCenterX, currentY + 5, { align: 'center' });
 
     if (settings?.stempelSekolah) {
       try {
-        doc.addImage(settings.stempelSekolah, 'PNG', 120, currentY + 8, 30, 30);
+        // Set higher transparency for stamp
+        const gState = new (doc as any).GState({ opacity: 0.6 });
+        doc.setGState(gState);
+
+        // Position stamp slightly to the left of center
+        doc.addImage(settings.stempelSekolah, 'PNG', sigCenterX - 30, currentY + 7, 30, 30);
+
+        // Reset transparency
+        doc.setGState(new (doc as any).GState({ opacity: 1.0 }));
       } catch (e) {
-        console.error("Error adding stempel", e);
+        doc.addImage(settings.stempelSekolah, 'PNG', sigCenterX - 30, currentY + 7, 30, 30);
       }
     }
 
     if (settings?.tandaTanganKepalaSekolah) {
       try {
-        doc.addImage(settings.tandaTanganKepalaSekolah, 'PNG', 140, currentY + 10, 40, 20);
+        // Set much higher transparency for signature to blend better
+        const gState = new (doc as any).GState({ opacity: 0.4 });
+        doc.setGState(gState);
+
+        // Position signature centered
+        doc.addImage(settings.tandaTanganKepalaSekolah, 'PNG', sigCenterX - 20, currentY + 8, 40, 20);
+
+        // Reset transparency
+        doc.setGState(new (doc as any).GState({ opacity: 1.0 }));
       } catch (e) {
-        console.error("Error adding tanda tangan", e);
+        // Fallback if GState is not supported
+        doc.addImage(settings.tandaTanganKepalaSekolah, 'PNG', sigCenterX - 20, currentY + 8, 40, 20);
       }
     }
 
     doc.setFont('helvetica', 'bold');
-    doc.text(settings?.namaKepalaSekolah || 'Kepala Sekolah', 140, currentY + 35);
+    doc.text(settings?.namaKepalaSekolah || 'Kepala Sekolah', sigCenterX, currentY + 32, { align: 'center' });
     doc.setFont('helvetica', 'normal');
     if (settings?.nipKepalaSekolah) {
-      doc.text(`NIP. ${settings.nipKepalaSekolah}`, 140, currentY + 40);
+      doc.text(`NIP. ${settings.nipKepalaSekolah}`, sigCenterX, currentY + 37, { align: 'center' });
     }
 
-    // Catatan Tambahan
+    // 8. Catatan Tambahan (Bottom)
     if (settings?.catatanTambahan) {
-      doc.setFontSize(10);
+      doc.setFontSize(8.5);
       doc.setFont('helvetica', 'italic');
-      const splitCatatan = doc.splitTextToSize(`Catatan: ${settings.catatanTambahan}`, 170);
-      doc.text(splitCatatan, 20, 260);
+      const splitCatatan = doc.splitTextToSize(`*Catatan: ${settings.catatanTambahan}`, pageWidth - (margin * 2));
+      doc.text(splitCatatan, margin, pageHeight - margin - 5);
     }
-
-    // Footer
-    doc.setFontSize(9);
-    doc.setFont('helvetica', 'normal');
-    doc.text(`Dicetak pada: ${dateStr}`, 20, 280);
 
     doc.save(`Bukti_Kelulusan_${data.noPendaftaran}.pdf`);
   };
@@ -292,7 +323,7 @@ export default function CheckStatus() {
                   type="text"
                   required
                   value={noPendaftaran}
-                  onChange={(e) => setNoPendaftaran(e.target.value)}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => setNoPendaftaran(e.target.value)}
                   className="flex-grow px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition-colors"
                   placeholder="Contoh: SPMB-YYYY-XXX"
                 />
@@ -322,7 +353,7 @@ export default function CheckStatus() {
                     </div>
                     <div>
                       <span className="block text-slate-500 mb-1">Nama Lengkap</span>
-                      <span className="font-semibold text-slate-900">{result.namaLengkap}</span>
+                      <span className="font-semibold text-slate-900">{result.namaLengkap || (result as any)['Nama Lengkap'] || (result as any)['Nama Lengkap (Sesuai Ijazah/Akta)'] || (result as any).nama_lengkap || '-'}</span>
                     </div>
                   </div>
                 </div>

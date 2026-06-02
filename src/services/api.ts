@@ -4,33 +4,72 @@
 const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzz9fmnlM9_alpbE6Od4Rk0y33w1Holsj97syw4fmOZvNcaK90jNizJJvbyRptgXvJ9nQ/exec";
 
 // Helper function to handle fetch with better error reporting
-const safeFetch = async (url: string, options?: RequestInit) => {
-  try {
-    const response = await fetch(url, {
-      ...options,
-      // Ensure we always follow redirects (GAS requirement)
-      redirect: 'follow'
-    });
+// Helper function to handle fetch with better error reporting and retry mechanism
+const safeFetch = async (url: string, options?: RequestInit, retries = 2): Promise<any> => {
+  for (let i = 0; i <= retries; i++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s timeout
 
-    const contentType = response.headers.get("content-type");
-    if (contentType && contentType.includes("application/json")) {
-      return await response.json();
-    } else {
-      // If not JSON, it might be an HTML error page from GAS
-      const text = await response.text();
-      console.error("Non-JSON response received:", text);
-      return {
-        status: "error",
-        message: "Server tidak memberikan respon JSON yang valid. Pastikan Web App sudah di-deploy dengan benar."
-      };
+    try {
+      const response = await fetch(url, {
+        ...options,
+        signal: controller.signal,
+        // GAS requirement: must follow redirects
+        redirect: 'follow',
+        // Standard CORS mode
+        mode: 'cors',
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        if (response.status === 404) throw new Error("Endpoint tidak ditemukan (404).");
+        if (response.status === 500) throw new Error("Server sedang bermasalah (500).");
+        throw new Error(`HTTP error! status: ${response.status}`);
+      }
+
+      const contentType = response.headers.get("content-type");
+      if (contentType && contentType.includes("application/json")) {
+        const data = await response.json();
+        if (data.status === 'error') {
+          throw new Error(data.message || 'Server returned an error');
+        }
+        return data;
+      } else {
+        const text = await response.text();
+        try {
+          return JSON.parse(text);
+        } catch (e) {
+          if (text.toLowerCase().includes('success')) return { status: "success" };
+          // If we get HTML, it's likely a GAS error page or login redirect
+          if (text.includes('<!DOCTYPE html>') || text.includes('<html')) {
+            throw new Error("Respon server tidak valid (HTML). Pastikan Web App GAS di-set ke 'Anyone' (Bukan 'Anyone with Google Account').");
+          }
+          throw new Error("Respon server bukan format JSON.");
+        }
+      }
+    } catch (error: any) {
+      clearTimeout(timeoutId);
+      const isLastRetry = i === retries;
+
+      if (error.name === 'AbortError') {
+        if (isLastRetry) return { status: "error", message: "Koneksi terputus: Server terlalu lama merespon (Timeout 30s)." };
+        continue; // Retry
+      }
+
+      if (error.message === 'Failed to fetch') {
+        if (isLastRetry) return {
+          status: "error",
+          message: "Gagal terhubung ke server. Pastikan Web App GAS sudah di-deploy sebagai 'Anyone' dan URL sudah benar. Periksa juga apakah ada Ad-blocker yang memblokir script.google.com."
+        };
+        // Wait a bit before retry
+        await new Promise(res => setTimeout(res, 1000));
+        continue;
+      }
+
+      if (isLastRetry) return { status: "error", message: error.message || "Terjadi kesalahan saat menghubungi server." };
+      continue;
     }
-  } catch (error: any) {
-    console.error("Fetch error:", error);
-    // Return a structured error instead of throwing
-    return {
-      status: "error",
-      message: error.message || "Gagal menghubungi server. Periksa koneksi internet Anda."
-    };
   }
 };
 
@@ -97,6 +136,18 @@ export interface AdminData extends RegistrationData {
   'Alasan Penolakan'?: string;
 }
 
+// Helper to format date to YYYY-MM-DD for input fields
+export const formatDateForInput = (dateString: any): string => {
+  if (!dateString) return "";
+  try {
+    const date = new Date(dateString);
+    if (isNaN(date.getTime())) return "";
+    return date.toISOString().split('T')[0];
+  } catch (e) {
+    return "";
+  }
+};
+
 // Mock data for preview if GAS URL is not set
 export const getInitialMockSettings = (): AppSettings => {
   const defaultSettings: AppSettings = {
@@ -110,8 +161,16 @@ export const getInitialMockSettings = (): AppSettings => {
     tanggalDaftarUlang: "2024-07-15",
     tanggalPengumuman: "",
     logoSekolah: "https://iili.io/3tdgMhb.png",
-    nipKepalaSekolah: "",
-    catatanTambahan: "",
+    kopSurat: "https://i.imgur.com/SQXhbqP.png",
+    namaKepalaSekolah: "SITI HAJIJA TEMONGMERE, S.Pd.,M.Pd",
+    nipKepalaSekolah: "19750728 200008 2 001",
+    tandaTanganKepalaSekolah: "",
+    stempelSekolah: "https://i.imgur.com/HIJepBI.jpeg",
+    tahunPendaftaran: "2026/2027",
+    nomorSurat: "421.3/ /2026",
+    tempatSurat: "Fakfak",
+    tanggalSurat: "",
+    catatanTambahan: "Harap Bawa Materai Rp. 10.000 Pada Saat Daftar Ulang",
     gambarHeaderBeranda: "https://i.imgur.com/dyUirbi.jpeg",
     koordinatSekolah: "-2.9595913880821785, 132.3518155747581", // Lokasi SMP NEGERI 4 FAKFAK
     tanggalCutoffUsia: "2026-07-01", // Batas Tanggal Hitung Usia
@@ -123,8 +182,8 @@ export const getInitialMockSettings = (): AppSettings => {
       { id: "header_identitas", label: "DATA IDENTITAS PESERTA DIDIK", type: "header", required: false },
       { id: "Nama Lengkap", label: "Nama Lengkap (Sesuai Ijazah/Akta)", type: "text", required: true },
       { id: "Jenis Kelamin", label: "Jenis Kelamin", type: "select", options: ["Laki-laki", "Perempuan"], required: true },
-      { id: "NISN", label: "NISN", type: "number", required: true },
-      { id: "NIK", label: "NIK / No. KITAS (Untuk WNA)", type: "number", required: true },
+      { id: "NISN", label: "NISN (Wajib 10 Digit)", type: "number", required: true },
+      { id: "NIK", label: "NIK (Wajib 16 Digit)", type: "number", required: true },
       { id: "Tempat Lahir", label: "Tempat Lahir", type: "text", required: true },
       { id: "Tanggal Lahir", label: "Tanggal Lahir", type: "date", required: true },
       { id: "Agama", label: "Agama & Kepercayaan", type: "select", options: ["Islam", "Kristen", "Katolik", "Hindu", "Buddha", "Khonghucu", "Lainnya"], required: true },
@@ -141,7 +200,7 @@ export const getInitialMockSettings = (): AppSettings => {
       { id: "Alat Transportasi", label: "Alat Transportasi ke Sekolah", type: "select", options: ["Jalan kaki", "Kendaraan pribadi", "Kendaraan umum", "Jemputan sekolah", "Kereta api", "Ojek", "Andong/Bendi/Sado/Kuda", "Perahu penyeberangan", "Lainnya"], required: true },
 
       { id: "header_sekolah", label: "DATA SEKOLAH ASAL", type: "header", required: false },
-      { id: "NPSN Sekolah", label: "NPSN Sekolah Asal", type: "number", required: true },
+      { id: "NPSN Sekolah", label: "NPSN Sekolah Asal (Wajib 8 Digit)", type: "number", required: true },
       { id: "Asal Sekolah", label: "Nama Sekolah Asal (SD/MI)", type: "text", required: true },
 
       { id: "header_ortu", label: "DATA ORANG TUA / WALI", type: "header", required: false },
@@ -165,6 +224,7 @@ export const getInitialMockSettings = (): AppSettings => {
       { id: "Berat Badan", label: "Berat Badan (kg)", type: "number", required: true },
       { id: "Apakah Penerima KIP?", label: "Apakah Penerima KIP?", type: "select", options: ["Tidak", "Ya"], required: true },
       { id: "Jumlah Saudara Kandung", label: "Jumlah Saudara Kandung", type: "number", required: true },
+      { id: "Jarak Rumah Dengan Sekolah", label: "Jarak Rumah Dengan Sekolah (km)", type: "number", required: true },
 
       { id: "header_berkas", label: "BERKAS", type: "header", required: false },
       { id: "Pas Foto 3x4", label: "Pas Foto 3x4 (Seragam SD)", type: "file", required: true },
@@ -183,7 +243,7 @@ export const getInitialMockSettings = (): AppSettings => {
       { id: "2", icon: "FileBadge", title: "Akta Kelahiran", description: "Dokumen asli atau fotokopi untuk verifikasi usia dan data diri calon siswa." },
       { id: "3", icon: "FileImage", title: "Pas Foto 3x4", description: "Pas foto terbaru berwarna (mengenakan seragam SD/MI) dengan latar belakang merah atau biru." },
       { id: "4", icon: "FileText", title: "Ijazah / SKL", description: "Ijazah asli atau Surat Keterangan Lulus (SKL) dari jenjang SD/MI/Sederajat." },
-      { id: "5", icon: "FileBadge", title: "Sertifikat TKA", description: "Sertifikat Tes Kemampuan Agama (TKA) bagi yang memiliki (khusus lulusan tahun 2026)." },
+      { id: "5", icon: "FileBadge", title: "Sertifikat TKA", description: "Sertifikat Tes Kemampuan Akademik (TKA) bagi lulusan SD/MI tahun 2026)." },
       { id: "6", icon: "FileText", title: "KIP/PKH/KKS (Jika Ada)", description: "Bukti kepesertaan program bantuan pemerintah untuk jalur afirmasi (jika memiliki)." }
     ],
     panduanAlur: [
@@ -200,6 +260,12 @@ export const getInitialMockSettings = (): AppSettings => {
   if (stored) {
     try {
       const parsed = JSON.parse(stored);
+      // Force update cutoff date if it's missing or wrong
+      if (!parsed.tanggalCutoffUsia || formatDateForInput(parsed.tanggalCutoffUsia) !== "2026-07-01") {
+        parsed.tanggalCutoffUsia = "2026-07-01";
+        localStorage.setItem('mockSettings', JSON.stringify(parsed));
+      }
+
       // Ensure NPSN, Asal Sekolah, Sertifikat TKA, Status Anak, and Header Image fields exist
       const hasNPSN = parsed.formFields?.some((f: any) => f.id === "NPSN Sekolah");
       const hasTKA = parsed.formFields?.some((f: any) => f.id === "Sertifikat TKA Lulusan 2026");
@@ -207,11 +273,13 @@ export const getInitialMockSettings = (): AppSettings => {
       const hasStatusAnak = parsed.formFields?.some((f: any) => f.id === "Status Anak");
       const hasHeaders = parsed.formFields?.some((f: any) => f.id === "header_identitas");
       const hasNamaIbu = parsed.formFields?.some((f: any) => f.id === "Nama Ibu Kandung");
+      const hasJarak = parsed.formFields?.some((f: any) => f.id === "Jarak Rumah Dengan Sekolah");
       const hasHeaderImg = parsed.gambarHeaderBeranda === "https://i.imgur.com/dyUirbi.jpeg";
       const hasNewRequirements = parsed.persyaratanDaftarUlang?.includes("Sertifikat TKA (1 Lembar)");
       const isWrongSchoolName = parsed.namaSekolah !== "SMP NEGERI 4 FAKFAK";
+      const isWrongCutoffDate = parsed.tanggalCutoffUsia !== "2026-07-01";
 
-      if (!hasNPSN || !hasTKA || !hasKIP || !hasStatusAnak || !hasHeaders || !hasNamaIbu || !hasHeaderImg || !hasNewRequirements || isWrongSchoolName) {
+      if (!hasNPSN || !hasTKA || !hasKIP || !hasStatusAnak || !hasHeaders || !hasNamaIbu || !hasJarak || !hasHeaderImg || !hasNewRequirements || isWrongSchoolName || isWrongCutoffDate) {
         // Jika tidak ditemukan atau nama sekolah salah/lama, hapus local storage untuk memaksa reload pengaturan default baru
         localStorage.removeItem('mockSettings');
         return defaultSettings;
@@ -259,6 +327,27 @@ const saveMockData = (data: AdminData[]) => {
 };
 
 export const getSettings = async (): Promise<AppSettings> => {
+  // Try to get from sessionStorage first for instant load
+  const cached = sessionStorage.getItem('appSettingsCache');
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached);
+      // Return cached but still fetch in background to update
+      getSettingsFromServer().then(fresh => {
+        if (JSON.stringify(fresh) !== cached) {
+          sessionStorage.setItem('appSettingsCache', JSON.stringify(fresh));
+        }
+      });
+      return parsed;
+    } catch (e) {
+      console.error("Failed to parse cached settings", e);
+    }
+  }
+
+  return await getSettingsFromServer();
+};
+
+const getSettingsFromServer = async (): Promise<AppSettings> => {
   if (!GAS_WEB_APP_URL) {
     await new Promise(resolve => setTimeout(resolve, 500));
     return { ...mockSettings };
@@ -268,12 +357,18 @@ export const getSettings = async (): Promise<AppSettings> => {
 
   if (result.status === "success") {
     const sanitizedData = {
+      ...mockSettings,
       ...result.data,
-      namaSekolah: result.data.namaSekolah === "SMP NEGERI 4 FAKFAK" ? "SMP NEGERI 4 FAKFAK" : result.data.namaSekolah,
-      formFields: typeof result.data.formFields === 'string' ? JSON.parse(result.data.formFields) : result.data.formFields,
-      panduanDokumen: typeof result.data.panduanDokumen === 'string' ? JSON.parse(result.data.panduanDokumen) : result.data.panduanDokumen,
-      panduanAlur: typeof result.data.panduanAlur === 'string' ? JSON.parse(result.data.panduanAlur) : result.data.panduanAlur
+      tanggalCutoffUsia: result.data.tanggalCutoffUsia || "2026-07-01",
+      namaSekolah: result.data.namaSekolah === "SMP NEGERI 4 FAKFAK" ? "SMP NEGERI 4 FAKFAK" : (result.data.namaSekolah || mockSettings.namaSekolah),
+      formFields: typeof result.data.formFields === 'string' ? JSON.parse(result.data.formFields) : (result.data.formFields || mockSettings.formFields),
+      panduanDokumen: typeof result.data.panduanDokumen === 'string' ? JSON.parse(result.data.panduanDokumen) : (result.data.panduanDokumen || mockSettings.panduanDokumen),
+      panduanAlur: typeof result.data.panduanAlur === 'string' ? JSON.parse(result.data.panduanAlur) : (result.data.panduanAlur || mockSettings.panduanAlur)
     };
+
+    // Cache for next time
+    sessionStorage.setItem('appSettingsCache', JSON.stringify(sanitizedData));
+
     return sanitizedData;
   }
 
@@ -313,9 +408,22 @@ export const submitRegistration = async (data: RegistrationData) => {
     return { status: 'success', noPendaftaran };
   }
 
+  // Pre-process data to ensure all values are strings or numbers (avoid complex objects)
+  const processedData = Object.keys(data).reduce((acc: any, key) => {
+    const val = data[key];
+    if (val === null || val === undefined) {
+      acc[key] = "";
+    } else if (typeof val === 'object' && !(val instanceof Date)) {
+      acc[key] = JSON.stringify(val);
+    } else {
+      acc[key] = val;
+    }
+    return acc;
+  }, {});
+
   return await safeFetch(GAS_WEB_APP_URL, {
     method: "POST",
-    body: JSON.stringify(data),
+    body: JSON.stringify(processedData),
     headers: { "Content-Type": "text/plain;charset=utf-8" },
   });
 };
@@ -337,8 +445,18 @@ export const getSchoolInfo = async (npsn: string) => {
 
         if (Array.isArray(result) && result.length > 0) schoolName = result[0].sekolah || result[0].nama;
         else if (result?.data?.satuanPendidikan?.nama) schoolName = result.data.satuanPendidikan.nama;
-        else if (result?.data && Array.isArray(result.data) && result.data.length > 0) schoolName = result.data[0].nama || result.data[0].sekolah;
-        else if (result.status === 'success' && result.data && result.data.length > 0) schoolName = result.data[0].sekolah || result.data[0].nama;
+        else if (result?.data && Array.isArray(result.data) && result.data.length > 0) {
+          // Check for data array structure
+          const first = result.data[0];
+          schoolName = first.nama || first.sekolah || first.nama_sekolah;
+        }
+        else if (result.status === 'success' && result.data) {
+          if (Array.isArray(result.data) && result.data.length > 0) {
+            schoolName = result.data[0].sekolah || result.data[0].nama;
+          } else if (typeof result.data === 'object') {
+            schoolName = result.data.sekolah || result.data.nama || result.data.nama_sekolah;
+          }
+        }
 
         if (schoolName) return { status: 'success', data: { sekolah: schoolName } };
       } catch (e) { continue; }
@@ -346,14 +464,86 @@ export const getSchoolInfo = async (npsn: string) => {
     return { status: 'error', message: 'Not found' };
   }
 
-  return await safeFetch(GAS_WEB_APP_URL, {
-    method: "POST",
-    body: JSON.stringify({ action: "getSchoolInfo", npsn }),
-    headers: { "Content-Type": "text/plain;charset=utf-8" },
-  });
+  try {
+    const result = await safeFetch(GAS_WEB_APP_URL, {
+      method: "POST",
+      body: JSON.stringify({ action: "getSchoolInfo", npsn }),
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+    });
+
+    // If GAS fails or doesn't find it, try direct APIs as fallback
+    if (result.status !== 'success' || !result.data?.sekolah) {
+      console.log("GAS school lookup failed, trying backup APIs...");
+      const backupResult = await getSchoolInfoDirect(npsn);
+      if (backupResult.status === 'success') return backupResult;
+    }
+
+    return result;
+  } catch (error) {
+    return await getSchoolInfoDirect(npsn);
+  }
+};
+
+// Internal helper for direct API fallback
+const getSchoolInfoDirect = async (npsn: string) => {
+  const endpoints = [
+    `https://api-sekolah-indonesia.vercel.app/sekolah?npsn=${npsn}`,
+    `https://api.fazriansyah.eu.org/v1/sekolah?npsn=${npsn}`,
+    `https://sekolah.devapi.id/sekolah?npsn=${npsn}`
+  ];
+
+  for (const url of endpoints) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
+      if (!response.ok) continue;
+
+      const result = await response.json();
+      let schoolName = '';
+
+      if (Array.isArray(result) && result.length > 0) schoolName = result[0].sekolah || result[0].nama;
+      else if (result?.data?.satuanPendidikan?.nama) schoolName = result.data.satuanPendidikan.nama;
+      else if (result?.data) {
+        if (Array.isArray(result.data) && result.data.length > 0) {
+          schoolName = result.data[0].nama || result.data[0].sekolah;
+        } else if (typeof result.data === 'object') {
+          schoolName = result.data.nama || result.data.sekolah || result.data.nama_sekolah || result.data.nama_satuan_pendidikan;
+        }
+      }
+      else if (result.status === 'success' && result.data) {
+        if (Array.isArray(result.data) && result.data.length > 0) {
+          schoolName = result.data[0].sekolah || result.data[0].nama;
+        } else {
+          schoolName = result.data.sekolah || result.data.nama;
+        }
+      }
+
+      if (schoolName) return { status: 'success', data: { sekolah: schoolName.toUpperCase() } };
+    } catch (e) { continue; }
+  }
+  return { status: 'error', message: 'Sekolah tidak ditemukan' };
 };
 
 export const getRegistrations = async (): Promise<AdminData[]> => {
+  // Try to get from sessionStorage first
+  const cached = sessionStorage.getItem('registrationsCache');
+  if (cached) {
+    try {
+      const parsed = JSON.parse(cached);
+      getRegistrationsFromServer().then(fresh => {
+        if (JSON.stringify(fresh) !== cached) {
+          sessionStorage.setItem('registrationsCache', JSON.stringify(fresh));
+        }
+      });
+      return parsed;
+    } catch (e) {
+      console.error("Failed to parse cached registrations", e);
+    }
+  }
+
+  return await getRegistrationsFromServer();
+};
+
+const getRegistrationsFromServer = async (): Promise<AdminData[]> => {
   if (!GAS_WEB_APP_URL) {
     await new Promise(resolve => setTimeout(resolve, 1000));
     return [...mockData];
@@ -361,6 +551,7 @@ export const getRegistrations = async (): Promise<AdminData[]> => {
 
   const result = await safeFetch(`${GAS_WEB_APP_URL}?t=${Date.now()}`);
   if (result.status === "success") {
+    sessionStorage.setItem('registrationsCache', JSON.stringify(result.data));
     return result.data;
   }
 

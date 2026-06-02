@@ -1,41 +1,14 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, Filter, Download, Printer, CheckCircle, XCircle, Clock, FileText, Moon, Sun, Loader2, LogOut, Eye, X, Settings, LayoutDashboard, RefreshCw } from 'lucide-react';
+import { Search, Filter, Download, Printer, CheckCircle, XCircle, Clock, FileText, Moon, Sun, Loader2, LogOut, Eye, X, Settings, LayoutDashboard, RefreshCw, User, MapPin, Users, Info, Calendar, ExternalLink, Maximize2 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
-import 'jspdf-autotable';
-import { getRegistrations, updateStatus, AdminData, updateSettings } from '../services/api';
-import { cn } from '../lib/utils';
+import autoTable from 'jspdf-autotable';
+import { getRegistrations, updateStatus, AdminData, updateSettings, formatDateForInput } from '../services/api';
+import { cn, compressImage } from '../lib/utils';
 import { useNavigate } from 'react-router-dom';
 import { useSettings } from '../context/SettingsContext';
-
-const compressImage = (file: File, maxWidth = 800): Promise<string> => {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = (event) => {
-      const img = new Image();
-      img.src = event.target?.result as string;
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let width = img.width;
-        let height = img.height;
-
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(img, 0, 0, width, height);
-        resolve(canvas.toDataURL('image/jpeg', 0.7));
-      };
-    };
-  });
-};
 
 const formatDate = (dateString: string) => {
   if (!dateString) return '-';
@@ -87,6 +60,7 @@ export default function AdminDashboard() {
   const [currentPage, setCurrentPage] = useState(1);
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [selectedStudent, setSelectedStudent] = useState<AdminData | null>(null);
+  const [showPhotoModal, setShowPhotoModal] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'settings'>('dashboard');
   const [settingsTab, setSettingsTab] = useState<'school' | 'form' | 'surat' | 'daftar-ulang' | 'kepala-sekolah' | 'panduan'>('school');
   const itemsPerPage = 10;
@@ -96,12 +70,71 @@ export default function AdminDashboard() {
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [localSettings, setLocalSettings] = useState(settings);
 
-  const getFieldValue = (item: any, fieldId: string) => {
-    const field = settings?.formFields?.find(f => f.id === fieldId);
+  const getFieldValue = (item: AdminData, fieldId: string) => {
+    const field = settings?.formFields?.find((f) => f.id === fieldId);
     if (field && item[field.label] !== undefined) {
       return item[field.label];
     }
     return item[fieldId];
+  };
+
+  const transformDriveUrl = (url: string) => {
+    if (!url || typeof url !== 'string') return url;
+    if (url.includes('drive.google.com')) {
+      const fileId = url.match(/[-\w]{25,}/);
+      if (fileId) {
+        return `https://lh3.googleusercontent.com/d/${fileId[0]}=s0`;
+      }
+    }
+    return url;
+  };
+
+  const getStudentPhoto = (student: any) => {
+    if (!student) return null;
+
+    let rawUrl = null;
+
+    // 1. Try by specific labels in form fields
+    const photoField = settings?.formFields?.find(f =>
+      f.type === 'file' && (
+        f.label.toLowerCase().includes('foto') ||
+        f.label.toLowerCase().includes('photo') ||
+        f.label.toLowerCase().includes('pas foto') ||
+        f.label.toLowerCase().includes('profil')
+      )
+    );
+    if (photoField) {
+      rawUrl = getFieldValue(student, photoField.id);
+    }
+
+    // 2. Try common keys in student object if not found
+    if (!rawUrl) {
+      const commonKeys = ['Pas Foto 3x4', 'Foto', 'Pas Foto', 'Photo', 'foto', 'photo', 'Profile', 'profile'];
+      for (const key of commonKeys) {
+        if (student[key] && typeof student[key] === 'string' && (student[key].startsWith('http') || student[key].startsWith('data:'))) {
+          rawUrl = student[key];
+          break;
+        }
+      }
+    }
+
+    // 3. Last resort: scan all strings for image markers
+    if (!rawUrl) {
+      for (const value of Object.values(student)) {
+        if (typeof value === 'string') {
+          if (value.startsWith('data:image')) {
+            rawUrl = value;
+            break;
+          }
+          if (value.startsWith('http') && (value.includes('drive.google.com') || value.match(/\.(jpg|jpeg|png|webp)/i))) {
+            rawUrl = value;
+            break;
+          }
+        }
+      }
+    }
+
+    return transformDriveUrl(rawUrl);
   };
 
   useEffect(() => {
@@ -162,7 +195,7 @@ export default function AdminDashboard() {
           showCancelButton: true,
           confirmButtonText: 'Simpan',
           cancelButtonText: 'Batal',
-          inputValidator: (value) => {
+          inputValidator: (value: string) => {
             if (!value) {
               return 'Alasan harus diisi!';
             }
@@ -181,12 +214,12 @@ export default function AdminDashboard() {
 
       await updateStatus(noPendaftaran, newStatus, alasan);
 
-      setData(prev => prev.map(item =>
+      setData((prev: AdminData[]) => prev.map((item: AdminData) =>
         item['No Pendaftaran'] === noPendaftaran ? { ...item, Status: newStatus as any, 'Alasan Penolakan': alasan } : item
       ));
 
       if (selectedStudent && selectedStudent['No Pendaftaran'] === noPendaftaran) {
-        setSelectedStudent(prev => prev ? { ...prev, Status: newStatus as any, 'Alasan Penolakan': alasan } : null);
+        setSelectedStudent((prev: AdminData | null) => prev ? { ...prev, Status: newStatus as any, 'Alasan Penolakan': alasan } : null);
       }
 
       Swal.fire({
@@ -222,13 +255,14 @@ export default function AdminDashboard() {
   };
 
   const exportToExcel = () => {
-    const exportData = data.map(item => {
-      const formattedItem: any = { ...item };
+    const exportData = data.map((item: AdminData) => {
+      const formattedItem: Record<string, any> = { ...item };
 
       const tglLahir = getFieldValue(item, 'Tanggal Lahir');
       if (tglLahir) {
         formattedItem['Tanggal Lahir'] = formatDate(tglLahir);
         formattedItem['Usia'] = calculateAge(tglLahir, settings?.tanggalCutoffUsia);
+        formattedItem['Batas Tanggal Hitung Usia'] = formatDate(settings?.tanggalCutoffUsia || '');
       }
 
       if (item['Koordinat Lokasi']) {
@@ -250,75 +284,184 @@ export default function AdminDashboard() {
     XLSX.writeFile(wb, `Data_SPMB_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
-  const printCard = (student: AdminData) => {
-    const doc = new jsPDF();
+  const printCard = async (student: AdminData) => {
+    const doc = new jsPDF() as any;
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 15;
 
-    // Header
-    doc.setFillColor(37, 99, 235); // blue-600
-    doc.rect(0, 0, 210, 40, 'F');
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(22);
-    doc.setFont("helvetica", "bold");
-    doc.text("KARTU PENDAFTARAN SPMB", 105, 20, { align: "center" });
-    doc.setFontSize(14);
-    doc.setFont("helvetica", "normal");
-    doc.text(settings?.namaSekolah || "Sekolah Dasar", 105, 30, { align: "center" });
+    // Helper to fetch image and convert to base64 if it's a URL
+    const getBase64FromUrl = async (url: string): Promise<string | null> => {
+      if (!url) return null;
+      if (url.startsWith('data:')) return url;
 
-    // Content
-    doc.setTextColor(0, 0, 0);
-    doc.setFontSize(12);
+      // Use the global transform helper
+      const processedUrl = transformDriveUrl(url);
 
-    const startY = 60;
-    const lineHeight = 10;
+      try {
+        const response = await fetch(processedUrl);
+        if (!response.ok) throw new Error('Fetch failed');
+        const blob = await response.blob();
+        return new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        });
+      } catch (e) {
+        console.error("Error fetching image for PDF:", e);
+        return null;
+      }
+    };
 
-    doc.setFont("helvetica", "bold");
-    doc.text("No. Pendaftaran:", 20, startY);
-    doc.setFont("helvetica", "normal");
-    doc.text(student['No Pendaftaran'], 70, startY);
+    // Helper for date formatting
+    const formatDateStr = (dateString: string) => {
+      if (!dateString) return '-';
+      const date = new Date(dateString);
+      if (isNaN(date.getTime())) return dateString;
+      const day = date.getDate();
+      const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+      const month = monthNames[date.getMonth()];
+      const year = date.getFullYear();
+      return `${day} ${month} ${year}`;
+    };
 
-    doc.setFont("helvetica", "bold");
-    doc.text("Nama Lengkap:", 20, startY + lineHeight);
-    doc.setFont("helvetica", "normal");
-    doc.text(getFieldValue(student, 'Nama Lengkap') || '-', 70, startY + lineHeight);
-
-    doc.setFont("helvetica", "bold");
-    doc.text("NIK:", 20, startY + lineHeight * 2);
-    doc.setFont("helvetica", "normal");
-    doc.text(getFieldValue(student, 'NIK') || '-', 70, startY + lineHeight * 2);
-
-    doc.setFont("helvetica", "bold");
-    doc.text("TTL:", 20, startY + lineHeight * 3);
-    doc.setFont("helvetica", "normal");
-    doc.text(`${getFieldValue(student, 'Tempat Lahir') || '-'}, ${formatDate(getFieldValue(student, 'Tanggal Lahir'))}`, 70, startY + lineHeight * 3);
-
-    doc.setFont("helvetica", "bold");
-    doc.text("Usia:", 20, startY + lineHeight * 4);
-    doc.setFont("helvetica", "normal");
-    doc.text(calculateAge(getFieldValue(student, 'Tanggal Lahir'), settings?.tanggalCutoffUsia), 70, startY + lineHeight * 4);
-
-    doc.setFont("helvetica", "bold");
-    doc.text("Status:", 20, startY + lineHeight * 5);
-    doc.setFont("helvetica", "normal");
-    doc.text(student.Status, 70, startY + lineHeight * 5);
-
-    // Footer
-    doc.setDrawColor(200, 200, 200);
-    doc.line(20, startY + lineHeight * 7, 190, startY + lineHeight * 7);
-    doc.setFontSize(10);
-    doc.setTextColor(100, 100, 100);
-    doc.text(`Kartu ini adalah bukti sah pendaftaran SPMB ${settings?.namaSekolah || 'Sekolah'}.`, 105, startY + lineHeight * 8, { align: "center" });
-    doc.text(`Dicetak pada: ${new Date().toLocaleString()}`, 105, startY + lineHeight * 8.5, { align: "center" });
-
-    // Box around everything
-    doc.setDrawColor(37, 99, 235);
+    // 1. Draw Professional Card Border
+    const cardHeight = 180;
+    doc.setDrawColor(37, 99, 235); // blue-600
     doc.setLineWidth(1);
-    doc.rect(10, 10, 190, 150);
+    doc.rect(margin, margin, pageWidth - (margin * 2), cardHeight);
+    doc.setLineWidth(0.2);
+    doc.rect(margin + 2, margin + 2, pageWidth - (margin * 2) - 4, cardHeight - 4);
+
+    // 2. Header
+    doc.setFillColor(37, 99, 235);
+    doc.rect(margin + 2, margin + 2, pageWidth - (margin * 2) - 4, 35, 'F');
+
+    // Logo if exists
+    if (settings?.logoSekolah) {
+      try {
+        const logoBase64 = await getBase64FromUrl(settings.logoSekolah);
+        if (logoBase64) {
+          doc.addImage(logoBase64, 'PNG', margin + 8, margin + 7, 25, 25);
+        }
+      } catch (e) { }
+    }
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(18);
+    doc.text("KARTU PENDAFTARAN SPMB", 110, margin + 15, { align: "center" });
+
+    doc.setFontSize(12);
+    doc.setFont("helvetica", "normal");
+    const schoolName = settings?.namaSekolah || 'SMP NEGERI 4 FAKFAK';
+    doc.text(schoolName, 110, margin + 23, { align: "center" });
+
+    doc.setFontSize(9);
+    doc.text(`Tahun Pelajaran: ${settings?.tahunPendaftaran || '2026/2027'}`, 110, margin + 30, { align: "center" });
+
+    // 3. Content
+    doc.setTextColor(0, 0, 0);
+    let currentY = margin + 45;
+
+    // Student Photo (Top Right)
+    const photoUrl = getStudentPhoto(student);
+
+    if (photoUrl) {
+      try {
+        const photoBase64 = await getBase64FromUrl(photoUrl);
+        if (photoBase64) {
+          doc.setDrawColor(200, 200, 200);
+          doc.rect(pageWidth - margin - 40, currentY, 30, 40); // 3x4 ratio
+          doc.addImage(photoBase64, 'JPEG', pageWidth - margin - 39, currentY + 1, 28, 38);
+        } else {
+          doc.setDrawColor(200, 200, 200);
+          doc.rect(pageWidth - margin - 40, currentY, 30, 40);
+          doc.setFontSize(8);
+          doc.text("FOTO", pageWidth - margin - 25, currentY + 20, { align: 'center' });
+        }
+      } catch (e) {
+        doc.setFontSize(8);
+        doc.text("FOTO 3X4", pageWidth - margin - 25, currentY + 20, { align: 'center' });
+      }
+    } else {
+      doc.setDrawColor(200, 200, 200);
+      doc.rect(pageWidth - margin - 40, currentY, 30, 40);
+      doc.setFontSize(8);
+      doc.setTextColor(150, 150, 150);
+      doc.text("PAS FOTO 3X4", pageWidth - margin - 25, currentY + 20, { align: 'center' });
+    }
+
+    // 4. Data Table
+    const tableData = [
+      ['No. Pendaftaran', ': ' + (student['No Pendaftaran'] || '-')],
+      ['Nama Lengkap', ': ' + (getFieldValue(student, 'Nama Lengkap') || student['Nama Lengkap'] || student['Nama Lengkap (Sesuai Ijazah/Akta)'] || '-')],
+      ['NISN', ': ' + (getFieldValue(student, 'NISN') || student['NISN'] || '-')],
+      ['NIK', ': ' + (getFieldValue(student, 'NIK') || student['NIK'] || '-')],
+      ['Tempat, Tgl Lahir', ': ' + (getFieldValue(student, 'Tempat Lahir') || '-') + ', ' + formatDateStr(getFieldValue(student, 'Tanggal Lahir'))],
+      ['Jenis Kelamin', ': ' + (getFieldValue(student, 'Jenis Kelamin') || '-')],
+      ['Sekolah Asal', ': ' + (getFieldValue(student, 'Asal Sekolah') || student['Asal Sekolah'] || student['Nama Sekolah Asal (SD/MI)'] || '-')],
+      ['Status', ': ' + (student.Status || 'Proses')]
+    ];
+
+    autoTable(doc, {
+      startY: currentY,
+      margin: { left: margin + 5, right: margin + 45 },
+      body: tableData,
+      theme: 'plain',
+      styles: { fontSize: 10, cellPadding: 2, textColor: [0, 0, 0] },
+      columnStyles: {
+        0: { cellWidth: 35, fontStyle: 'bold' }
+      }
+    });
+
+    // 5. Signature & Stamp Area (Aligned to the bottom of the card)
+    const sigY = margin + cardHeight - 50;
+    const sigX = pageWidth - margin - 70;
+    const today = new Date();
+    const dateStr = today.toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
+
+    doc.setFontSize(9);
+    doc.text(`${settings?.tempatSurat || 'Fakfak'}, ${dateStr}`, sigX, sigY);
+    doc.text("Panitia SPMB,", sigX, sigY + 5);
+
+    if (settings?.stempelSekolah) {
+      try {
+        const stempelBase64 = await getBase64FromUrl(settings.stempelSekolah);
+        if (stempelBase64) {
+          // Add stamp with much higher transparency
+          try {
+            const gState = new (doc as any).GState({ opacity: 0.6 });
+            doc.setGState(gState);
+          } catch (e) { }
+
+          doc.addImage(stempelBase64, 'PNG', sigX - 10, sigY + 7, 25, 25);
+
+          try {
+            doc.setGState(new (doc as any).GState({ opacity: 1.0 }));
+          } catch (e) { }
+        }
+      } catch (e) { }
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.text(settings?.namaKepalaSekolah || "Kepala Sekolah", sigX, sigY + 30);
+    doc.setFont("helvetica", "normal");
+    doc.text(`NIP. ${settings?.nipKepalaSekolah || '-'}`, sigX, sigY + 35);
+
+    // 6. Footer Info
+    doc.setFontSize(8);
+    doc.setTextColor(150, 150, 150);
+    doc.setDrawColor(230, 230, 230);
+    doc.line(margin + 5, margin + cardHeight - 10, pageWidth - margin - 5, margin + cardHeight - 10);
+    doc.text("Kartu ini wajib dibawa saat verifikasi berkas dan tes seleksi.", 105, margin + cardHeight - 5, { align: "center" });
 
     doc.save(`Kartu_SPMB_${student['No Pendaftaran']}.pdf`);
   };
 
   const filteredData = useMemo(() => {
-    return data.filter(item => {
+    return data.filter((item: AdminData) => {
       const nama = getFieldValue(item, 'Nama Lengkap') || '';
       const nik = getFieldValue(item, 'NIK') || '';
       const no = item['No Pendaftaran'] || '';
@@ -404,10 +547,10 @@ export default function AdminDashboard() {
             <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
               {[
                 { label: 'Total Pendaftar', value: data.length, color: 'bg-blue-500 text-white border-blue-600 shadow-md' },
-                { label: 'Lulus', value: data.filter(item => item.Status === 'Lulus').length, color: 'bg-green-500 text-white border-green-600 shadow-md' },
-                { label: 'Tidak Lulus', value: data.filter(item => item.Status === 'Tidak Lulus').length, color: 'bg-red-500 text-white border-red-600 shadow-md' },
-                { label: 'Laki-laki', value: data.filter(item => { const jk = getFieldValue(item, 'Jenis Kelamin'); return jk && jk.toLowerCase().includes('laki'); }).length, color: 'bg-indigo-500 text-white border-indigo-600 shadow-md' },
-                { label: 'Perempuan', value: data.filter(item => { const jk = getFieldValue(item, 'Jenis Kelamin'); return jk && jk.toLowerCase().includes('perempuan'); }).length, color: 'bg-pink-500 text-white border-pink-600 shadow-md' },
+                { label: 'Lulus', value: data.filter((item: AdminData) => item.Status === 'Lulus').length, color: 'bg-green-500 text-white border-green-600 shadow-md' },
+                { label: 'Tidak Lulus', value: data.filter((item: AdminData) => item.Status === 'Tidak Lulus').length, color: 'bg-red-500 text-white border-red-600 shadow-md' },
+                { label: 'Laki-laki', value: data.filter((item: AdminData) => { const jk = getFieldValue(item, 'Jenis Kelamin'); return jk && jk.toLowerCase().includes('laki'); }).length, color: 'bg-indigo-500 text-white border-indigo-600 shadow-md' },
+                { label: 'Perempuan', value: data.filter((item: AdminData) => { const jk = getFieldValue(item, 'Jenis Kelamin'); return jk && jk.toLowerCase().includes('perempuan'); }).length, color: 'bg-pink-500 text-white border-pink-600 shadow-md' },
               ].map((stat, idx) => (
                 <div key={idx} className={cn("p-4 rounded-xl border flex flex-col items-center justify-center text-center", stat.color)}>
                   <span className="text-sm font-medium opacity-90 mb-1">{stat.label}</span>
@@ -426,7 +569,7 @@ export default function AdminDashboard() {
                   type="text"
                   placeholder="Cari Nama, NIK, atau No. Pendaftaran..."
                   value={searchTerm}
-                  onChange={(e) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
+                  onChange={(e: React.ChangeEvent<HTMLInputElement>) => { setSearchTerm(e.target.value); setCurrentPage(1); }}
                   className={cn("block w-full pl-10 pr-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm transition-colors",
                     isDarkMode ? "bg-slate-900 border-slate-700 text-white placeholder-slate-500" : "bg-white border-slate-300 text-slate-900"
                   )}
@@ -438,7 +581,7 @@ export default function AdminDashboard() {
                   <Filter size={18} className={isDarkMode ? "text-slate-400" : "text-slate-500"} />
                   <select
                     value={statusFilter}
-                    onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
+                    onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setStatusFilter(e.target.value); setCurrentPage(1); }}
                     className={cn("block w-full py-2 pl-3 pr-10 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm transition-colors",
                       isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300 text-slate-900"
                     )}
@@ -474,7 +617,8 @@ export default function AdminDashboard() {
                       <th scope="col" className="px-6 py-3 text-left text-xs font-bold uppercase tracking-wider">No. Pendaftaran</th>
                       <th scope="col" className="px-6 py-3 text-left text-xs font-bold uppercase tracking-wider">Nama Lengkap</th>
                       <th scope="col" className="px-6 py-3 text-left text-xs font-bold uppercase tracking-wider">Usia</th>
-                      <th scope="col" className="px-6 py-3 text-left text-xs font-bold uppercase tracking-wider">Jarak</th>
+                      <th scope="col" className="px-6 py-3 text-left text-xs font-bold uppercase tracking-wider">Batas Hitung Usia</th>
+                      <th scope="col" className="px-6 py-3 text-left text-xs font-bold uppercase tracking-wider">Jarak Rumah Dengan Sekolah</th>
                       <th scope="col" className="px-6 py-3 text-left text-xs font-bold uppercase tracking-wider">NIK</th>
                       <th scope="col" className="px-6 py-3 text-left text-xs font-bold uppercase tracking-wider">Status</th>
                       <th scope="col" className="px-6 py-3 text-right text-xs font-bold uppercase tracking-wider">Aksi</th>
@@ -483,20 +627,20 @@ export default function AdminDashboard() {
                   <tbody className={cn("divide-y", isDarkMode ? "divide-slate-700" : "divide-slate-200")}>
                     {isLoading ? (
                       <tr>
-                        <td colSpan={7} className="px-6 py-12 text-center">
+                        <td colSpan={8} className="px-6 py-12 text-center">
                           <Loader2 className="animate-spin h-8 w-8 mx-auto text-blue-500 mb-4" />
                           <p className={isDarkMode ? "text-slate-400" : "text-slate-500"}>Memuat data...</p>
                         </td>
                       </tr>
                     ) : currentData.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="px-6 py-12 text-center">
+                        <td colSpan={8} className="px-6 py-12 text-center">
                           <div className="mx-auto h-12 w-12 text-slate-400 mb-4"><FileText size={48} /></div>
                           <p className={isDarkMode ? "text-slate-400" : "text-slate-500"}>Tidak ada data ditemukan</p>
                         </td>
                       </tr>
                     ) : (
-                      currentData.map((item, idx) => (
+                      currentData.map((item: AdminData, idx: number) => (
                         <motion.tr
                           initial={{ opacity: 0, y: 10 }}
                           animate={{ opacity: 1, y: 0 }}
@@ -515,7 +659,10 @@ export default function AdminDashboard() {
                             {calculateAge(getFieldValue(item, 'Tanggal Lahir'), settings?.tanggalCutoffUsia)}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                            {item['Jarak ke Sekolah (km)'] ? `${item['Jarak ke Sekolah (km)']} km` : '-'}
+                            {formatDate(settings?.tanggalCutoffUsia || '')}
+                          </td>
+                          <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
+                            {getFieldValue(item, 'Jarak Rumah Dengan Sekolah') || item['Jarak ke Sekolah (km)'] ? `${getFieldValue(item, 'Jarak Rumah Dengan Sekolah') || item['Jarak ke Sekolah (km)']} km` : '-'}
                           </td>
                           <td className="px-6 py-4 whitespace-nowrap text-sm font-mono">
                             {getFieldValue(item, 'NIK') || '-'}
@@ -659,7 +806,7 @@ export default function AdminDashboard() {
                       <input
                         type="text"
                         value={localSettings.namaSekolah}
-                        onChange={e => setLocalSettings({ ...localSettings, namaSekolah: e.target.value })}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, namaSekolah: e.target.value })}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
                     </div>
@@ -667,7 +814,7 @@ export default function AdminDashboard() {
                       <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Status Pendaftaran</label>
                       <select
                         value={localSettings.statusPendaftaran}
-                        onChange={e => setLocalSettings({ ...localSettings, statusPendaftaran: e.target.value as any })}
+                        onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setLocalSettings({ ...localSettings, statusPendaftaran: e.target.value as any })}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       >
                         <option value="Buka">Buka</option>
@@ -678,7 +825,7 @@ export default function AdminDashboard() {
                       <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Alamat</label>
                       <textarea
                         value={localSettings.alamat}
-                        onChange={e => setLocalSettings({ ...localSettings, alamat: e.target.value })}
+                        onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, alamat: e.target.value })}
                         rows={2}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
@@ -688,7 +835,7 @@ export default function AdminDashboard() {
                       <input
                         type="text"
                         value={localSettings.koordinatSekolah || ''}
-                        onChange={e => setLocalSettings({ ...localSettings, koordinatSekolah: e.target.value })}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, koordinatSekolah: e.target.value })}
                         placeholder="Contoh: -6.200000, 106.816666"
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
@@ -698,8 +845,8 @@ export default function AdminDashboard() {
                       <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Batas Tanggal Hitung Usia</label>
                       <input
                         type="date"
-                        value={localSettings.tanggalCutoffUsia || ''}
-                        onChange={e => setLocalSettings({ ...localSettings, tanggalCutoffUsia: e.target.value })}
+                        value={formatDateForInput(localSettings.tanggalCutoffUsia)}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, tanggalCutoffUsia: e.target.value })}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
                       <p className="text-xs text-slate-500 mt-1">Tanggal acuan hitung usia (Contoh: 1 Juli 2026). Sistem akan menghitung usia pendaftar tepat pada tanggal tersebut.</p>
@@ -709,7 +856,7 @@ export default function AdminDashboard() {
                       <input
                         type="text"
                         value={localSettings.telepon}
-                        onChange={e => setLocalSettings({ ...localSettings, telepon: e.target.value })}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, telepon: e.target.value })}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
                     </div>
@@ -718,7 +865,7 @@ export default function AdminDashboard() {
                       <input
                         type="email"
                         value={localSettings.email}
-                        onChange={e => setLocalSettings({ ...localSettings, email: e.target.value })}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, email: e.target.value })}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
                     </div>
@@ -726,7 +873,7 @@ export default function AdminDashboard() {
                       <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Kontak Panitia</label>
                       <textarea
                         value={localSettings.kontakPanitia || ''}
-                        onChange={e => setLocalSettings({ ...localSettings, kontakPanitia: e.target.value })}
+                        onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, kontakPanitia: e.target.value })}
                         placeholder="Masukkan daftar kontak panitia (gunakan enter untuk baris baru)"
                         rows={5}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
@@ -737,7 +884,7 @@ export default function AdminDashboard() {
                       <input
                         type="text"
                         value={localSettings.tahunPendaftaran || ''}
-                        onChange={e => setLocalSettings({ ...localSettings, tahunPendaftaran: e.target.value })}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, tahunPendaftaran: e.target.value })}
                         placeholder="Contoh: 2024"
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
@@ -746,7 +893,7 @@ export default function AdminDashboard() {
                       <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Deskripsi Sekolah</label>
                       <textarea
                         value={localSettings.deskripsi}
-                        onChange={e => setLocalSettings({ ...localSettings, deskripsi: e.target.value })}
+                        onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, deskripsi: e.target.value })}
                         rows={3}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
@@ -787,8 +934,8 @@ export default function AdminDashboard() {
                       <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Tanggal Pengumuman Kelulusan</label>
                       <input
                         type="date"
-                        value={localSettings.tanggalPengumuman || ''}
-                        onChange={e => setLocalSettings({ ...localSettings, tanggalPengumuman: e.target.value })}
+                        value={formatDateForInput(localSettings.tanggalPengumuman)}
+                        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, tanggalPengumuman: e.target.value })}
                         className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                       />
                       <p className="text-xs text-slate-500 mt-1">Sebelum tanggal ini, pendaftar akan melihat status "Proses".</p>
@@ -804,8 +951,8 @@ export default function AdminDashboard() {
                         <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Tanggal Daftar Ulang</label>
                         <input
                           type="date"
-                          value={localSettings.tanggalDaftarUlang || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, tanggalDaftarUlang: e.target.value })}
+                          value={formatDateForInput(localSettings.tanggalDaftarUlang)}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, tanggalDaftarUlang: e.target.value })}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                         />
                       </div>
@@ -813,7 +960,7 @@ export default function AdminDashboard() {
                         <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Persyaratan Daftar Ulang</label>
                         <textarea
                           value={localSettings.persyaratanDaftarUlang || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, persyaratanDaftarUlang: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, persyaratanDaftarUlang: e.target.value })}
                           rows={5}
                           placeholder="1. Syarat pertama&#10;2. Syarat kedua"
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
@@ -832,7 +979,7 @@ export default function AdminDashboard() {
                         <input
                           type="text"
                           value={localSettings.namaKepalaSekolah || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, namaKepalaSekolah: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, namaKepalaSekolah: e.target.value })}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Contoh: Drs. H. Ahmad, M.Pd."
                         />
@@ -857,7 +1004,7 @@ export default function AdminDashboard() {
                         <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Sambutan Kepala Sekolah</label>
                         <textarea
                           value={localSettings.sambutanKepalaSekolah || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, sambutanKepalaSekolah: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, sambutanKepalaSekolah: e.target.value })}
                           rows={5}
                           placeholder="Masukkan kata sambutan kepala sekolah..."
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
@@ -867,7 +1014,7 @@ export default function AdminDashboard() {
                         <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Visi Sekolah</label>
                         <textarea
                           value={localSettings.visiSekolah || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, visiSekolah: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, visiSekolah: e.target.value })}
                           rows={3}
                           placeholder="Masukkan visi sekolah..."
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
@@ -877,7 +1024,7 @@ export default function AdminDashboard() {
                         <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Misi Sekolah</label>
                         <textarea
                           value={localSettings.misiSekolah || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, misiSekolah: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, misiSekolah: e.target.value })}
                           rows={5}
                           placeholder="1. Misi pertama&#10;2. Misi kedua"
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
@@ -896,7 +1043,7 @@ export default function AdminDashboard() {
                         <input
                           type="text"
                           value={localSettings.panduanJudul || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, panduanJudul: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, panduanJudul: e.target.value })}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Panduan Pendaftaran SPMB"
                         />
@@ -905,7 +1052,7 @@ export default function AdminDashboard() {
                         <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Deskripsi Panduan</label>
                         <textarea
                           value={localSettings.panduanDeskripsi || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, panduanDeskripsi: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, panduanDeskripsi: e.target.value })}
                           rows={2}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Persiapkan dokumen berikut sebelum mulai mengisi formulir pendaftaran."
@@ -915,7 +1062,7 @@ export default function AdminDashboard() {
                         <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Pesan Peringatan (Alert)</label>
                         <textarea
                           value={localSettings.panduanPeringatan || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, panduanPeringatan: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, panduanPeringatan: e.target.value })}
                           rows={3}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Pastikan semua dokumen di-scan atau difoto dengan jelas dan dapat terbaca..."
@@ -927,6 +1074,7 @@ export default function AdminDashboard() {
                           <h4 className="text-md font-semibold">Dokumen yang Harus Disiapkan</h4>
                           <button
                             onClick={() => {
+                              if (!localSettings) return;
                               const newDocs = [...(localSettings.panduanDokumen || [])];
                               newDocs.push({ id: Date.now().toString(), icon: 'FileText', title: 'Dokumen Baru', description: 'Deskripsi dokumen' });
                               setLocalSettings({ ...localSettings, panduanDokumen: newDocs });
@@ -1004,6 +1152,7 @@ export default function AdminDashboard() {
                           <h4 className="text-md font-semibold">Alur Pendaftaran</h4>
                           <button
                             onClick={() => {
+                              if (!localSettings) return;
                               const newAlur = [...(localSettings.panduanAlur || [])];
                               newAlur.push('Langkah baru');
                               setLocalSettings({ ...localSettings, panduanAlur: newAlur });
@@ -1056,7 +1205,7 @@ export default function AdminDashboard() {
                         <input
                           type="text"
                           value={localSettings.nomorSurat || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, nomorSurat: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, nomorSurat: e.target.value })}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Contoh: 421.2/001/SMP/2026"
                         />
@@ -1067,7 +1216,7 @@ export default function AdminDashboard() {
                         <input
                           type="text"
                           value={localSettings.tempatSurat || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, tempatSurat: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, tempatSurat: e.target.value })}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Contoh: Fakfak"
                         />
@@ -1078,7 +1227,7 @@ export default function AdminDashboard() {
                         <input
                           type="text"
                           value={localSettings.tanggalSurat || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, tanggalSurat: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, tanggalSurat: e.target.value })}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Contoh: 25 Juli 2026"
                         />
@@ -1089,7 +1238,7 @@ export default function AdminDashboard() {
                         <input
                           type="text"
                           value={localSettings.namaKepalaSekolah || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, namaKepalaSekolah: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, namaKepalaSekolah: e.target.value })}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Contoh: Drs. H. Ahmad, M.Pd."
                         />
@@ -1100,7 +1249,7 @@ export default function AdminDashboard() {
                         <input
                           type="text"
                           value={localSettings.nipKepalaSekolah || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, nipKepalaSekolah: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setLocalSettings({ ...localSettings, nipKepalaSekolah: e.target.value })}
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
                           placeholder="Contoh: 19700101 199512 1 001"
                         />
@@ -1161,7 +1310,7 @@ export default function AdminDashboard() {
                         <label className={cn("block text-sm font-medium mb-1", isDarkMode ? "text-slate-300" : "text-slate-700")}>Catatan Tambahan / Pengumuman Lain</label>
                         <textarea
                           value={localSettings.catatanTambahan || ''}
-                          onChange={e => setLocalSettings({ ...localSettings, catatanTambahan: e.target.value })}
+                          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setLocalSettings({ ...localSettings, catatanTambahan: e.target.value })}
                           rows={3}
                           placeholder="Contoh: Harap membawa materai 10.000 saat daftar ulang."
                           className={cn("w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500", isDarkMode ? "bg-slate-900 border-slate-700 text-white" : "bg-white border-slate-300")}
@@ -1177,6 +1326,7 @@ export default function AdminDashboard() {
                       <h3 className="text-lg font-semibold">Pengaturan Field Formulir</h3>
                       <button
                         onClick={() => {
+                          if (!localSettings) return;
                           const newFields = [...localSettings.formFields, { id: `Field-${Date.now()}`, label: 'Field Baru', type: 'text' as const, required: false }];
                           setLocalSettings({ ...localSettings, formFields: newFields });
                         }}
@@ -1194,7 +1344,7 @@ export default function AdminDashboard() {
                             <input
                               type="text"
                               value={field.id}
-                              onChange={e => {
+                              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                                 const newFields = [...localSettings.formFields];
                                 newFields[index] = { ...newFields[index], id: e.target.value };
                                 setLocalSettings({ ...localSettings, formFields: newFields });
@@ -1207,7 +1357,7 @@ export default function AdminDashboard() {
                             <input
                               type="text"
                               value={field.label}
-                              onChange={e => {
+                              onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                                 const newFields = [...localSettings.formFields];
                                 newFields[index] = { ...newFields[index], label: e.target.value };
                                 setLocalSettings({ ...localSettings, formFields: newFields });
@@ -1219,7 +1369,7 @@ export default function AdminDashboard() {
                             <label className="block text-xs font-medium mb-1 opacity-70">Tipe</label>
                             <select
                               value={field.type}
-                              onChange={e => {
+                              onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {
                                 const newFields = [...localSettings.formFields];
                                 newFields[index] = { ...newFields[index], type: e.target.value as any };
                                 setLocalSettings({ ...localSettings, formFields: newFields });
@@ -1240,7 +1390,7 @@ export default function AdminDashboard() {
                               <input
                                 type="checkbox"
                                 checked={field.required}
-                                onChange={e => {
+                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                                   const newFields = [...localSettings.formFields];
                                   newFields[index] = { ...newFields[index], required: e.target.checked };
                                   setLocalSettings({ ...localSettings, formFields: newFields });
@@ -1268,7 +1418,7 @@ export default function AdminDashboard() {
                               <input
                                 type="text"
                                 value={field.options?.join(', ') || ''}
-                                onChange={e => {
+                                onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
                                   const newFields = [...localSettings.formFields];
                                   newFields[index] = { ...newFields[index], options: e.target.value.split(',').map(s => s.trim()).filter(Boolean) };
                                   setLocalSettings({ ...localSettings, formFields: newFields });
@@ -1303,136 +1453,284 @@ export default function AdminDashboard() {
       {/* Detail Modal */}
       <AnimatePresence>
         {selectedStudent && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
             <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className={cn("w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl", isDarkMode ? "bg-slate-800 text-white" : "bg-white text-slate-900")}
+              initial={{ opacity: 0, scale: 0.95, y: 20 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 20 }}
+              className={cn("w-full max-w-5xl max-h-[90vh] overflow-hidden rounded-2xl shadow-2xl flex flex-col", isDarkMode ? "bg-slate-800 text-white" : "bg-white text-slate-900")}
             >
-              <div className={cn("sticky top-0 z-10 flex items-center justify-between px-6 py-4 border-b", isDarkMode ? "bg-slate-800 border-slate-700" : "bg-white border-slate-200")}>
-                <h2 className="text-xl font-bold">Detail Pendaftar</h2>
-                <button onClick={() => setSelectedStudent(null)} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
-                  <X size={20} />
-                </button>
+              {/* Modal Header */}
+              <div className={cn("flex items-center justify-between px-8 py-5 border-b shrink-0", isDarkMode ? "bg-slate-800 border-slate-700" : "bg-white border-slate-100")}>
+                <div className="flex items-center gap-3">
+                  <div className="bg-blue-100 dark:bg-blue-900/40 p-2.5 rounded-xl text-blue-600 dark:text-blue-400">
+                    <User size={24} />
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-bold">Detail Pendaftar</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">No. Pendaftaran: {selectedStudent['No Pendaftaran']}</p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  {getStatusBadge(selectedStudent.Status)}
+                  <button onClick={() => setSelectedStudent(null)} className="p-2 rounded-full hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">
+                    <X size={22} />
+                  </button>
+                </div>
               </div>
 
-              <div className="p-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                  {/* Data Section */}
-                  <div className="space-y-6">
-                    <div>
-                      <h3 className="text-lg font-semibold border-b pb-2 mb-4 dark:border-slate-700">Data Pendaftar</h3>
-                      <dl className="grid grid-cols-1 gap-y-3 text-sm">
-                        <div className="grid grid-cols-3 gap-4">
-                          <dt className="text-slate-500 dark:text-slate-400">No. Pendaftaran</dt>
-                          <dd className="col-span-2 font-medium">{selectedStudent['No Pendaftaran']}</dd>
-                        </div>
-                        <div className="grid grid-cols-3 gap-4">
-                          <dt className="text-slate-500 dark:text-slate-400">Status</dt>
-                          <dd className="col-span-2">{getStatusBadge(selectedStudent.Status)}</dd>
-                        </div>
-                        <div className="grid grid-cols-3 gap-4">
-                          <dt className="text-slate-500 dark:text-slate-400">Waktu Daftar</dt>
-                          <dd className="col-span-2 font-medium">{new Date(selectedStudent.Timestamp).toLocaleString()}</dd>
-                        </div>
+              {/* Modal Body */}
+              <div className="flex-grow overflow-y-auto p-8 custom-scrollbar">
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
 
-                        {/* Dynamic Fields */}
-                        {settings?.formFields.filter(f => f.type !== 'file').map(field => {
-                          if (field.type === 'header') {
-                            return (
-                              <div key={field.id} className="col-span-3 pt-4 border-b border-slate-100 dark:border-slate-700 pb-1 mb-2">
-                                <h4 className="font-bold text-blue-600 dark:text-blue-400 text-sm uppercase">{field.label}</h4>
-                              </div>
-                            );
-                          }
-                          const value = getFieldValue(selectedStudent, field.id);
-                          return (
-                            <React.Fragment key={field.id}>
-                              <div className="grid grid-cols-3 gap-4">
-                                <dt className="text-slate-500 dark:text-slate-400">{field.label}</dt>
-                                <dd className="col-span-2 font-medium">
-                                  {field.id === 'Tanggal Lahir'
-                                    ? formatDate(value)
-                                    : (value || '-')}
-                                </dd>
-                              </div>
-                              {field.id === 'Tanggal Lahir' && (
-                                <div className="grid grid-cols-3 gap-4">
-                                  <dt className="text-slate-500 dark:text-slate-400">Usia</dt>
-                                  <dd className="col-span-2 font-medium">{calculateAge(value, settings?.tanggalCutoffUsia)}</dd>
-                                </div>
-                              )}
-                            </React.Fragment>
-                          )
-                        })}
-
-                        {selectedStudent['Koordinat Lokasi'] && (
-                          <div className="grid grid-cols-3 gap-4 mt-2">
-                            <dt className="text-slate-500 dark:text-slate-400">Koordinat Lokasi</dt>
-                            <dd className="col-span-2 font-medium">
-                              <a
-                                href={`https://www.google.com/maps/search/?api=1&query=${selectedStudent['Koordinat Lokasi']}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-blue-600 hover:underline flex items-center gap-1"
-                              >
-                                {selectedStudent['Koordinat Lokasi']}
-                              </a>
-                            </dd>
-                          </div>
+                  {/* Left Column: Personal Summary & Stats */}
+                  <div className="lg:col-span-1 space-y-6">
+                    {/* Profile Summary Card */}
+                    <div className={cn("p-6 rounded-2xl border text-center", isDarkMode ? "bg-slate-900/50 border-slate-700" : "bg-slate-50 border-slate-100")}>
+                      <div
+                        onClick={() => {
+                          const url = getStudentPhoto(selectedStudent);
+                          if (url) setShowPhotoModal(url);
+                        }}
+                        className={cn(
+                          "w-28 h-36 mx-auto mb-4 bg-slate-200 dark:bg-slate-700 rounded-xl overflow-hidden border-2 border-white dark:border-slate-800 shadow-md group relative",
+                          getStudentPhoto(selectedStudent) ? "cursor-zoom-in" : ""
                         )}
+                      >
+                        {(() => {
+                          const photoUrl = getStudentPhoto(selectedStudent);
+                          return photoUrl ? (
+                            <>
+                              <img
+                                src={photoUrl}
+                                alt="Profile"
+                                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+                                onError={(e) => {
+                                  // Fallback if image fails to load
+                                  e.currentTarget.src = 'https://ui-avatars.com/api/?name=' + encodeURIComponent(getFieldValue(selectedStudent, 'Nama Lengkap') || 'Siswa') + '&background=random&size=200';
+                                }}
+                                style={{
+                                  imageRendering: 'auto',
+                                  filter: 'brightness(1.08) contrast(1.12) saturate(1.1)'
+                                }}
+                              />
+                              <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                <Maximize2 size={20} className="text-white" />
+                              </div>
+                            </>
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-slate-400">
+                              <User size={48} />
+                            </div>
+                          );
+                        })()}
+                      </div>
+                      <h3 className="font-bold text-lg leading-tight mb-1">{getFieldValue(selectedStudent, 'Nama Lengkap') || 'Nama Tidak Tersedia'}</h3>
+                      <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">{getFieldValue(selectedStudent, 'NISN') || 'NISN: -'}</p>
 
-                        {selectedStudent['Jarak ke Sekolah (km)'] && (
-                          <div className="grid grid-cols-3 gap-4">
-                            <dt className="text-slate-500 dark:text-slate-400">Jarak ke Sekolah</dt>
-                            <dd className="col-span-2 font-medium text-blue-700">{selectedStudent['Jarak ke Sekolah (km)']} km</dd>
-                          </div>
-                        )}
-                      </dl>
+                      <div className="grid grid-cols-2 gap-2 text-left">
+                        <div className="p-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
+                          <p className="text-[10px] uppercase font-bold text-slate-400 mb-0.5">Usia</p>
+                          <p className="text-xs font-bold truncate">{calculateAge(getFieldValue(selectedStudent, 'Tanggal Lahir'), settings?.tanggalCutoffUsia).split(' ')[0]} Thn</p>
+                        </div>
+                        <div className="p-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-100 dark:border-slate-700">
+                          <p className="text-[10px] uppercase font-bold text-slate-400 mb-0.5">Jarak</p>
+                          <p className="text-xs font-bold truncate">{getFieldValue(selectedStudent, 'Jarak Rumah Dengan Sekolah') || selectedStudent['Jarak ke Sekolah (km)'] || '-'} km</p>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="pt-4 flex gap-3">
-                      {selectedStudent.Status !== 'Lulus' && (
-                        <button onClick={() => handleUpdateStatus(selectedStudent['No Pendaftaran'], 'Lulus')} className="flex-1 bg-green-600 hover:bg-green-700 text-white py-2 rounded-lg font-medium transition-colors">
-                          Ubah ke Lulus
+                    {/* Quick Actions */}
+                    <div className="space-y-3">
+                      <p className="text-xs font-bold text-slate-400 uppercase tracking-wider px-1">Tindakan Cepat</p>
+                      <div className="grid grid-cols-1 gap-2">
+                        {selectedStudent.Status !== 'Lulus' && (
+                          <button
+                            onClick={() => handleUpdateStatus(selectedStudent['No Pendaftaran'], 'Lulus')}
+                            className="w-full flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 text-white py-2.5 rounded-xl font-bold transition-all shadow-sm hover:shadow-md"
+                          >
+                            <CheckCircle size={18} /> Luluskan
+                          </button>
+                        )}
+                        {selectedStudent.Status !== 'Tidak Lulus' && (
+                          <button
+                            onClick={() => handleUpdateStatus(selectedStudent['No Pendaftaran'], 'Tidak Lulus')}
+                            className="w-full flex items-center justify-center gap-2 bg-red-600 hover:bg-red-700 text-white py-2.5 rounded-xl font-bold transition-all shadow-sm hover:shadow-md"
+                          >
+                            <XCircle size={18} /> Tolak Pendaftar
+                          </button>
+                        )}
+                        <button
+                          onClick={() => printCard(selectedStudent)}
+                          className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-xl font-bold transition-all shadow-sm hover:shadow-md"
+                        >
+                          <Printer size={18} /> Cetak Kartu
                         </button>
-                      )}
-                      {selectedStudent.Status !== 'Tidak Lulus' && (
-                        <button onClick={() => handleUpdateStatus(selectedStudent['No Pendaftaran'], 'Tidak Lulus')} className="flex-1 bg-red-600 hover:bg-red-700 text-white py-2 rounded-lg font-medium transition-colors">
-                          Ubah ke Tidak Lulus
-                        </button>
+                      </div>
+                    </div>
+
+                    {/* Metadata */}
+                    <div className={cn("p-4 rounded-xl border space-y-3", isDarkMode ? "bg-slate-900/30 border-slate-700" : "bg-slate-50/50 border-slate-100")}>
+                      <div className="flex justify-between text-xs">
+                        <span className="text-slate-500">Waktu Pendaftaran</span>
+                        <span className="font-bold">{new Date(selectedStudent.Timestamp).toLocaleString('id-ID')}</span>
+                      </div>
+                      {selectedStudent['Koordinat Lokasi'] && (
+                        <div className="flex justify-between items-center text-xs">
+                          <span className="text-slate-500">Lokasi Rumah</span>
+                          <a
+                            href={`https://www.google.com/maps/search/?api=1&query=${selectedStudent['Koordinat Lokasi']}`}
+                            target="_blank" rel="noopener noreferrer"
+                            className="text-blue-600 font-bold flex items-center gap-1 hover:underline"
+                          >
+                            Buka Maps <ExternalLink size={12} />
+                          </a>
+                        </div>
                       )}
                     </div>
                   </div>
 
-                  {/* Files Section */}
-                  <div>
-                    <h3 className="text-lg font-semibold border-b pb-2 mb-4 dark:border-slate-700">Berkas Upload</h3>
-                    <div className="space-y-4">
-                      {settings?.formFields.filter(f => f.type === 'file').map(field => {
-                        const fileUrl = getFieldValue(selectedStudent, field.id);
-                        return (
-                          <div key={field.id} className={cn("p-4 rounded-xl border", isDarkMode ? "border-slate-700 bg-slate-900" : "border-slate-200 bg-slate-50")}>
-                            <p className="text-sm font-medium mb-2">{field.label}</p>
-                            {fileUrl ? (
-                              fileUrl.startsWith('data:image') ? (
-                                <img src={fileUrl} alt={field.label} className="w-full h-32 object-cover rounded-lg border" />
+                  {/* Right Column: Detailed Information */}
+                  <div className="lg:col-span-2 space-y-8">
+                    {/* Information Sections */}
+                    {(() => {
+                      const sections: { title: string, icon: any, fields: any[] }[] = [];
+                      let currentSection: { title: string, icon: any, fields: any[] } | null = null;
+
+                      (settings?.formFields || []).forEach(field => {
+                        if (field.type === 'header') {
+                          let icon = <Info size={18} />;
+                          if (field.label.toLowerCase().includes('identitas')) icon = <User size={18} />;
+                          if (field.label.toLowerCase().includes('alamat')) icon = <MapPin size={18} />;
+                          if (field.label.toLowerCase().includes('sekolah')) icon = <LayoutDashboard size={18} />;
+                          if (field.label.toLowerCase().includes('orang tua')) icon = <Users size={18} />;
+                          if (field.label.toLowerCase().includes('periodik')) icon = <Calendar size={18} />;
+                          if (field.label.toLowerCase().includes('berkas')) icon = <FileText size={18} />;
+
+                          currentSection = { title: field.label, icon, fields: [] };
+                          sections.push(currentSection);
+                        } else if (currentSection) {
+                          currentSection.fields.push(field);
+                        }
+                      });
+
+                      return (
+                        <div className="space-y-8">
+                          {sections.map((section, sIdx) => (
+                            <div key={sIdx} className="space-y-4">
+                              <div className="flex items-center gap-2 border-b-2 border-blue-500/20 pb-2">
+                                <div className="text-blue-600 dark:text-blue-400">{section.icon}</div>
+                                <h3 className="font-bold text-blue-800 dark:text-blue-300 uppercase tracking-wide text-sm">{section.title}</h3>
+                              </div>
+
+                              {section.title.toLowerCase().includes('berkas') ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                  {section.fields.filter(f => f.type === 'file').map(field => {
+                                    const fileUrl = getFieldValue(selectedStudent, field.id);
+                                    return (
+                                      <div key={field.id} className={cn("group relative p-3 rounded-xl border transition-all", isDarkMode ? "bg-slate-900 border-slate-700 hover:border-blue-500" : "bg-white border-slate-100 hover:border-blue-300 shadow-sm")}>
+                                        <p className="text-[10px] font-bold text-slate-400 uppercase mb-2">{field.label}</p>
+                                        {fileUrl ? (
+                                          fileUrl.startsWith('data:image') ? (
+                                            <div className="relative aspect-video rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                                              <img src={fileUrl} alt={field.label} className="w-full h-full object-cover" />
+                                              <a
+                                                href={fileUrl} download={`Berkas_${field.label}_${selectedStudent['No Pendaftaran']}`}
+                                                className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                                              >
+                                                <button className="bg-white text-slate-900 px-3 py-1.5 rounded-lg text-xs font-bold shadow-lg flex items-center gap-1.5">
+                                                  <Eye size={14} /> Lihat / Unduh
+                                                </button>
+                                              </a>
+                                            </div>
+                                          ) : (
+                                            <a href={fileUrl} target="_blank" rel="noreferrer" className="flex items-center justify-between p-3 rounded-lg bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400 border border-blue-100 dark:border-blue-800/50 group/link">
+                                              <div className="flex items-center gap-2">
+                                                <FileText size={20} />
+                                                <span className="text-xs font-bold">Buka Dokumen</span>
+                                              </div>
+                                              <ExternalLink size={14} className="group-hover/link:translate-x-0.5 transition-transform" />
+                                            </a>
+                                          )
+                                        ) : (
+                                          <div className="flex items-center gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-slate-400 italic">
+                                            <X size={16} />
+                                            <span className="text-xs">Tidak ada file</span>
+                                          </div>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
                               ) : (
-                                <a href={fileUrl} target="_blank" rel="noreferrer" className="text-blue-500 hover:underline text-sm flex items-center gap-2">
-                                  <FileText size={16} /> Buka {field.label}
-                                </a>
-                              )
-                            ) : (
-                              <span className="text-sm text-slate-500">Tidak ada file</span>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 px-2">
+                                  {section.fields.map(field => {
+                                    const value = getFieldValue(selectedStudent, field.id);
+                                    return (
+                                      <div key={field.id} className="space-y-1">
+                                        <dt className="text-[10px] uppercase font-bold text-slate-400 tracking-tight">{field.label}</dt>
+                                        <dd className={cn("text-sm font-medium", !value && "text-slate-400 italic")}>
+                                          {field.type === 'date' ? formatDate(value) : (value || '-')}
+                                        </dd>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>
+
+              {/* Modal Footer */}
+              <div className={cn("px-8 py-4 border-t shrink-0 flex justify-end items-center gap-4", isDarkMode ? "bg-slate-800 border-slate-700" : "bg-slate-50 border-slate-100")}>
+                <p className="text-[10px] text-slate-400 italic mr-auto">Informasi ini bersifat rahasia dan hanya untuk keperluan pendaftaran SPMB.</p>
+                <button
+                  onClick={() => setSelectedStudent(null)}
+                  className={cn("px-6 py-2 rounded-xl text-sm font-bold transition-all", isDarkMode ? "bg-slate-700 text-white hover:bg-slate-600" : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200 shadow-sm")}
+                >
+                  Tutup
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Photo Preview Modal */}
+      <AnimatePresence>
+        {showPhotoModal && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.9 }}
+              className="relative max-w-4xl w-full flex flex-col items-center"
+            >
+              <button
+                onClick={() => setShowPhotoModal(null)}
+                className="absolute -top-12 right-0 p-2 text-white hover:text-blue-400 transition-colors bg-white/10 rounded-full"
+              >
+                <X size={32} />
+              </button>
+              <div className="bg-white p-1 rounded-2xl shadow-2xl overflow-hidden">
+                <img
+                  src={showPhotoModal}
+                  alt="Full Profile"
+                  className="max-h-[80vh] w-auto object-contain"
+                  style={{
+                    imageRendering: 'auto',
+                    filter: 'brightness(1.08) contrast(1.12) saturate(1.1)'
+                  }}
+                />
+              </div>
+              <p className="mt-4 text-white font-medium bg-black/50 px-4 py-2 rounded-full backdrop-blur-sm">
+                Foto Profil Pendaftar
+              </p>
             </motion.div>
           </div>
         )}

@@ -17,8 +17,8 @@ const DEFAULT_FORM_FIELDS = [
   { id: "header_identitas", label: "DATA IDENTITAS PESERTA DIDIK", type: "header" },
   { id: "Nama Lengkap", label: "Nama Lengkap (Sesuai Ijazah/Akta)", type: "text", required: true },
   { id: "Jenis Kelamin", label: "Jenis Kelamin", type: "select", options: ["Laki-laki", "Perempuan"], required: true },
-  { id: "NISN", label: "NISN", type: "number", required: true },
-  { id: "NIK", label: "NIK / No. KITAS (Untuk WNA)", type: "number", required: true },
+  { id: "NISN", label: "NISN (Wajib 10 Digit)", type: "number", required: true },
+  { id: "NIK", label: "NIK (Wajib 16 Digit)", type: "number", required: true },
   { id: "Tempat Lahir", label: "Tempat Lahir", type: "text", required: true },
   { id: "Tanggal Lahir", label: "Tanggal Lahir", type: "date", required: true },
   { id: "Agama", label: "Agama & Kepercayaan", type: "select", options: ["Islam", "Kristen", "Katolik", "Hindu", "Buddha", "Khonghucu", "Lainnya"], required: true },
@@ -35,7 +35,7 @@ const DEFAULT_FORM_FIELDS = [
   { id: "Alat Transportasi", label: "Alat Transportasi ke Sekolah", type: "select", options: ["Jalan kaki", "Kendaraan pribadi", "Kendaraan umum", "Jemputan sekolah", "Kereta api", "Ojek", "Andong/Bendi/Sado/Kuda", "Perahu penyeberangan", "Lainnya"], required: true },
   
   { id: "header_sekolah", label: "DATA SEKOLAH ASAL", type: "header" },
-  { id: "NPSN Sekolah", label: "NPSN Sekolah Asal", type: "number", required: true },
+  { id: "NPSN Sekolah", label: "NPSN Sekolah Asal (Wajib 8 Digit)", type: "number", required: true },
   { id: "Asal Sekolah", label: "Nama Sekolah Asal (SD/MI)", type: "text", required: true },
   
   { id: "header_ortu", label: "DATA ORANG TUA / WALI", type: "header" },
@@ -59,6 +59,7 @@ const DEFAULT_FORM_FIELDS = [
   { id: "Berat Badan", label: "Berat Badan (kg)", type: "number", required: true },
   { id: "Apakah Penerima KIP?", label: "Apakah Penerima KIP?", type: "select", options: ["Tidak", "Ya"], required: true },
   { id: "Jumlah Saudara Kandung", label: "Jumlah Saudara Kandung", type: "number", required: true },
+  { id: "Jarak Rumah Dengan Sekolah", label: "Jarak Rumah Dengan Sekolah (km)", type: "number", required: true },
   
   { id: "header_berkas", label: "BERKAS", type: "header" },
   { id: "Pas Foto 3x4", label: "Pas Foto 3x4 (Seragam SD)", type: "file", required: true },
@@ -77,9 +78,21 @@ const DEFAULT_SETTINGS = {
     deskripsi: "Mencetak generasi penerus bangsa yang cerdas, berakhlak mulia, dan siap menghadapi tantangan masa depan dengan pendidikan berkualitas.",
   statusPendaftaran: "Buka",
   logoSekolah: "https://iili.io/3tdgMhb.png",
+  kopSurat: "",
+  namaKepalaSekolah: "SITI HAJIJA TEMONGMERE, S.Pd.,M.Pd",
+  nipKepalaSekolah: "19750728 200008 2 001",
+  tandaTanganKepalaSekolah: "",
+  stempelSekolah: "",
   fotoKepalaSekolah: "https://i.imgur.com/9wlgK8w.png",
   sambutanKepalaSekolah: "Selamat datang di website resmi SPMB SMP NEGERI 4 FAKFAK. Kami berkomitmen untuk memberikan pelayanan pendidikan terbaik bagi putra-putri Anda. Mari bergabung bersama kami untuk mencetak generasi penerus bangsa yang cerdas, berakhlak mulia, dan berprestasi.",
   koordinatSekolah: "-2.9595913880821785, 132.3518155747581",
+  tanggalCutoffUsia: "2026-07-01",
+  tahunPendaftaran: "2026/2027",
+  nomorSurat: "421.3/ /2026",
+  tempatSurat: "Fakfak",
+  tanggalSurat: "",
+  catatanTambahan: "",
+  gambarHeaderBeranda: "https://i.imgur.com/dyUirbi.jpeg",
   visiSekolah: "TERWUJUDNYA PESERTA DIDIK YANG BERIMAN, BERTAKWA KEPADA TUHAN YANG MAHA ESA DAN MEMILIKI CIPTA, RASA, KARSA YANG BERKARAKTER PANCASILA",
   misiSekolah: "1. Mengembangkan keimanan dan ketaqwaan Terhadap Tuhan Yang Maha Esa.\n2. Mengembangkan sikap Disiplin, jujur, mandiri dan bertanggungjawab berdasarkan nilai-nilai Pancasila serta budaya kearifan lokal.\n3. Mengembangkan sikap salam, senyum, sapa, sopan dan santun (5S)\n4. Mengembangkan kegiatan literasi dan numerasi peserta didik.\n5. Mengembangkan Ilmu pengetahuan dan teknologi di lingkungan sekolah.",
   kontakPanitia: "Ketua Panitia (Yuliana Solli, S.Pd : 0813-4110-1415)\nSekretaris (Lusia Glego, S.Pd : 0852-9813-3019)\nAnggota (Fredesvinda Dian Nugraheni, S.T : 0852-4453-6017)\nAnggota (Wa Nur Yanti, S.Pd : 0813-4407-2027)\nAnggota (Martina Horik, S.Pd : 0812-4004-1386)",
@@ -91,7 +104,7 @@ const DEFAULT_SETTINGS = {
     { id: "2", icon: "FileBadge", title: "Akta Kelahiran", description: "Dokumen asli atau fotokopi untuk verifikasi usia dan data diri calon siswa." },
     { id: "3", icon: "FileImage", title: "Pas Foto 3x4", description: "Pas foto terbaru berwarna (mengenakan seragam SD/MI) dengan latar belakang merah atau biru." },
     { id: "4", icon: "FileText", title: "Ijazah / SKL", description: "Ijazah asli atau Surat Keterangan Lulus (SKL) dari jenjang SD/MI/Sederajat." },
-    { id: "5", icon: "FileBadge", title: "Sertifikat TKA", description: "Sertifikat Tes Kemampuan Agama (TKA) bagi yang memiliki (khusus lulusan tahun 2026)." },
+    { id: "5", icon: "FileBadge", title: "Sertifikat TKA", description: "Sertifikat Tes Kemampuan Akademik (TKA) bagi lulusan SD/MI tahun 2026)." },
     { id: "6", icon: "FileText", title: "KIP/PKH/KKS (Jika Ada)", description: "Bukti kepesertaan program bantuan pemerintah untuk jalur afirmasi (jika memiliki)." }
   ]),
   panduanAlur: JSON.stringify([
@@ -185,8 +198,20 @@ function doPost(e) {
 
 function doGet(e) {
   try {
+    const cache = CacheService.getScriptCache();
+    
     if (e.parameter.action === "getSettings") {
+      const cachedSettings = cache.get("app_settings");
+      if (cachedSettings) {
+        return ContentService.createTextOutput(cachedSettings).setMimeType(ContentService.MimeType.JSON);
+      }
       return handleGetSettings();
+    }
+
+    // Cache registrations for 1 minute
+    const cachedRegistrations = cache.get("registrations_data");
+    if (cachedRegistrations && !e.parameter.t) { // Don't use cache if timestamp 't' is provided (manual refresh)
+      return ContentService.createTextOutput(cachedRegistrations).setMimeType(ContentService.MimeType.JSON);
     }
 
     const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -218,10 +243,17 @@ function doGet(e) {
     // Sort by timestamp descending
     result.sort((a, b) => new Date(b.Timestamp) - new Date(a.Timestamp));
     
-    return ContentService.createTextOutput(JSON.stringify({
+    const output = JSON.stringify({
       status: "success",
       data: result
-    })).setMimeType(ContentService.MimeType.JSON);
+    });
+
+    // Cache the result for 60 seconds
+    try {
+      cache.put("registrations_data", output, 60);
+    } catch (e) {}
+
+    return ContentService.createTextOutput(output).setMimeType(ContentService.MimeType.JSON);
     
   } catch (error) {
     return ContentService.createTextOutput(JSON.stringify({
@@ -234,23 +266,29 @@ function doGet(e) {
 function handleGetSettings() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SETTINGS_SHEET_NAME);
+  let settings = {};
+
   if (!sheet) {
-    return ContentService.createTextOutput(JSON.stringify({
-      status: "success",
-      data: DEFAULT_SETTINGS
-    })).setMimeType(ContentService.MimeType.JSON);
+    settings = DEFAULT_SETTINGS;
+  } else {
+    const data = sheet.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      settings[data[i][0]] = data[i][1];
+    }
   }
 
-  const data = sheet.getDataRange().getValues();
-  const settings = {};
-  for (let i = 1; i < data.length; i++) {
-    settings[data[i][0]] = data[i][1];
-  }
-
-  return ContentService.createTextOutput(JSON.stringify({
+  const output = JSON.stringify({
     status: "success",
     data: settings
-  })).setMimeType(ContentService.MimeType.JSON);
+  });
+
+  // Cache settings for 30 minutes
+  try {
+    const cache = CacheService.getScriptCache();
+    cache.put("app_settings", output, 1800);
+  } catch (e) {}
+
+  return ContentService.createTextOutput(output).setMimeType(ContentService.MimeType.JSON);
 }
 
 function handleUpdateSettings(newSettings) {
@@ -275,6 +313,12 @@ function handleUpdateSettings(newSettings) {
       sheet.appendRow([key, typeof newSettings[key] === 'object' ? JSON.stringify(newSettings[key]) : newSettings[key]]);
     }
   });
+
+  // Clear cache after update
+  try {
+    const cache = CacheService.getScriptCache();
+    cache.remove("app_settings");
+  } catch (e) {}
 
   return ContentService.createTextOutput(JSON.stringify({
     status: "success",
@@ -304,13 +348,22 @@ function getSchoolInfo(npsn) {
           if (result.data.satuanPendidikan && result.data.satuanPendidikan.nama) {
             schoolName = result.data.satuanPendidikan.nama;
           } else if (Array.isArray(result.data) && result.data.length > 0) {
-            schoolName = result.data[0].nama || result.data[0].sekolah;
+            schoolName = result.data[0].nama || result.data[0].sekolah || result.data[0].nama_sekolah;
+          } else if (typeof result.data === 'object') {
+            schoolName = result.data.nama || result.data.sekolah || result.data.nama_sekolah || result.data.nama_satuan_pendidikan;
           }
-        } else if (result && result.status === "success" && result.data && result.data.length > 0) {
-          schoolName = result.data[0].sekolah || result.data[0].nama;
+        } else if (result && result.status === "success" && result.data) {
+          if (Array.isArray(result.data) && result.data.length > 0) {
+            schoolName = result.data[0].sekolah || result.data[0].nama;
+          } else {
+            schoolName = result.data.sekolah || result.data.nama;
+          }
         }
 
-        if (schoolName) break;
+        if (schoolName) {
+          schoolName = schoolName.toUpperCase();
+          break;
+        }
       } catch (e) {
         continue;
       }
@@ -405,6 +458,12 @@ function handleRegistration(data) {
   
   sheet.appendRow(rowData);
   
+  // Clear registrations cache
+  try {
+    const cache = CacheService.getScriptCache();
+    cache.remove("registrations_data");
+  } catch (e) {}
+  
   return ContentService.createTextOutput(JSON.stringify({
     status: "success",
     message: "Pendaftaran berhasil",
@@ -434,22 +493,49 @@ function handleCheckStatus(noPendaftaran) {
   const data = sheet.getDataRange().getValues();
   const headers = data[0];
   const noRegIdx = headers.indexOf("No Pendaftaran");
-  const namaIdx = headers.indexOf("Nama Lengkap");
+  
+  // Find Name column more robustly
+  let namaIdx = -1;
+  const nameKeywords = ["Nama Lengkap", "Nama Peserta", "Nama Siswa", "Nama"];
+  
+  // Strategy 1: Exact match first
+  for (let k = 0; k < nameKeywords.length; k++) {
+    namaIdx = headers.indexOf(nameKeywords[k]);
+    if (namaIdx !== -1) break;
+  }
+  
+  // Strategy 2: Partial match if exact match fails
+  if (namaIdx === -1) {
+    for (let h = 0; h < headers.length; h++) {
+      const headerStr = headers[h].toString().toLowerCase();
+      if (headerStr.includes("nama lengkap") || headerStr.includes("nama peserta") || (headerStr.includes("nama") && headerStr.includes("siswa"))) {
+        namaIdx = h;
+        break;
+      }
+    }
+  }
+  
   const statusIdx = headers.indexOf("Status");
 
+  // Clean search query
+  const searchNo = String(noPendaftaran).trim().toUpperCase();
+
   for (let i = 1; i < data.length; i++) {
-    if (data[i][noRegIdx] === noPendaftaran) {
+    const rowNo = String(data[i][noRegIdx]).trim().toUpperCase();
+    if (rowNo === searchNo) {
+      const foundName = namaIdx !== -1 ? data[i][namaIdx] : "";
+      
       return ContentService.createTextOutput(JSON.stringify({
         status: "success",
         data: {
           noPendaftaran: data[i][noRegIdx],
-          namaLengkap: namaIdx !== -1 ? data[i][namaIdx] : "Siswa",
+          namaLengkap: foundName || "Siswa",
           status: statusIdx !== -1 ? data[i][statusIdx] : "Proses"
         }
       })).setMimeType(ContentService.MimeType.JSON);
     }
   }
-  return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Nomor pendaftaran tidak ditemukan" })).setMimeType(ContentService.MimeType.JSON);
+  return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Nomor pendaftaran tidak ditemukan. Pastikan format benar (Contoh: SPMB-2026-001)" })).setMimeType(ContentService.MimeType.JSON);
 }
 
 function updateStatus(noPendaftaran, newStatus) {
@@ -463,6 +549,13 @@ function updateStatus(noPendaftaran, newStatus) {
   for (let i = 1; i < data.length; i++) {
     if (data[i][noRegIdx] === noPendaftaran) {
       sheet.getRange(i + 1, statusIdx + 1).setValue(newStatus);
+      
+      // Clear registrations cache
+      try {
+        const cache = CacheService.getScriptCache();
+        cache.remove("registrations_data");
+      } catch (e) {}
+
       return ContentService.createTextOutput(JSON.stringify({ status: "success", message: "Status berhasil diupdate" })).setMimeType(ContentService.MimeType.JSON);
     }
   }
